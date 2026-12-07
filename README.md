@@ -8,6 +8,24 @@ An operator for lowdb in nodejs.
 [![npm download](https://img.shields.io/npm/dm/w-orm-lowdb.svg)](https://npmjs.org/package/w-orm-lowdb
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-orm-lowdb.svg)](https://www.jsdelivr.com/package/npm/w-orm-lowdb
 
+## 定位
+以lowdb(JSON檔)為後端之w-orm系列資料庫操作套件
+
+## 何時用 / 不適用
+- 適用:數據量小,要以單一 JSON 檔保存、可直接開檔檢視,免架設資料庫伺服器
+- 適用:測試、原型或單一程序之小型工具
+- 不適用:多個程序併發寫入(序列化僅限同一程序,會整批遺失寫入),請改用 w-orm-mongodb 或 w-orm-postgresql
+- 不適用:數據量大或寫入頻繁(每次寫入為整檔讀出、修改、整檔寫回),請改用 w-orm-lmdb、w-orm-level 或資料庫伺服器之後端
+
+## API 一覽
+<!-- wpt:api:start -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WOrmLowdb | [opt], [opt.url], [opt.db], [opt.cl], [opt.useCache], [opt.autoGenPk], [opt.logDetail], [opt.funLog] | 操作資料庫(lowdb) |
+
+<!-- wpt:api:end -->
+
 ## Keypoint
 
 本套件之寫入為「整檔讀出、記憶體修改、整檔寫回」，lowdb 本身無條件寫入亦無檔案鎖，故原子性須由套件自行提供，其適用範圍如下。
@@ -181,14 +199,32 @@ let wf = WOrmLowdb({
   各操作之 resolve/reject 成敗、事件參數與發出時機不變。
 - 修正(主鍵為 `Object.prototype` 成員名)：主鍵為 `constructor`、`toString`、`valueOf`、`hasOwnProperty`、`__proto__` 等時，原本 `insert` 回 `{ n: 1, nInserted: 0, ok: 1 }` 而靜默不寫入，`insertBulk` 誤報 `can not insertBulk by existed id[...]`，以 `__proto__` 為主鍵之紀錄其欄位名(及 `k`、`v`)還會被誤認為其他主鍵(同批之後筆被判已存在、`del` 誤報已刪)；現主鍵存在與否以 `Map` 判定，與一般字串主鍵行為相同。
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-orm-lowdbOrm.html).
-
 ## Installation
 
 ### Using npm(ES6 module):
 ```alias
 npm i w-orm-lowdb
+```
+
+## 用法
+
+以下於本機建立 `./db-demo.json`,免任何前置服務。實例之方法為 `select(find)`、`selectByPk(pk)`、`insert(data, option)`、`insertBulk(data)`、`save(data, option)`、`del(data)`、`delAll(find)`,並發出 `change`、`error` 事件。
+
+```js
+import WOrm from 'w-orm-lowdb'
+
+let wo = WOrm({ url: './db-demo.json', db: 'worm', cl: 'users' })
+
+console.log(await wo.insert([{ id: 'peter', value: 123 }, { id: 'rosemary', value: 456 }]))
+// => { n: 2, nInserted: 2, ok: 1 }
+console.log(await wo.selectByPk('peter'))
+// => { id: 'peter', value: 123 }
+console.log(await wo.select({ value: { $gt: 200 } }))
+// => [ { id: 'rosemary', value: 456 } ]
+console.log(await wo.save({ id: 'peter', value: 321 }))
+// => [ { n: 1, nInserted: 0, nModified: 1, ok: 1 } ]
+console.log(await wo.del([{ id: 'peter' }, { id: 'rosemary' }]))
+// => [ { n: 1, nDeleted: 1, ok: 1 }, { n: 1, nDeleted: 1, ok: 1 } ]
 ```
 
 #### Example
@@ -460,3 +496,6 @@ test()
 // change delAll
 // delAll(find) then { n: 1, nDeleted: 1, ok: 1 }
 ```
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-orm-lowdbOrm.html).
