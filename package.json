@@ -1,15 +1,15 @@
 {
   "name": "w-orm-lowdb",
-  "version": "1.0.100",
+  "version": "1.0.101",
   "description": "以lowdb(JSON檔)為後端之w-orm系列資料庫操作套件",
   "main": "dist/w-orm-lowdb.umd.js",
   "dependencies": {
     "lowdb": "^7.0.1",
     "mingo": "^7.2.7",
-    "wsemi": "^1.9.107"
+    "wsemi": "^1.9.108"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.37"
+    "w-package-tools": "^1.1.39"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
