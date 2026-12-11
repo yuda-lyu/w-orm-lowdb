@@ -1,11 +1,11 @@
 {
   "name": "w-orm-lowdb",
-  "version": "1.0.105",
+  "version": "1.0.106",
   "description": "以lowdb(JSON檔)為後端之w-orm系列資料庫操作套件",
   "main": "dist/w-orm-lowdb.umd.js",
   "dependencies": {
     "lowdb": "^7.0.1",
-    "mingo": "^7.2.7",
+    "mingo": "^7.2.8",
     "wsemi": "^1.9.112"
   },
   "devDependencies": {
