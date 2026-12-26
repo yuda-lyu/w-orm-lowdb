@@ -168,7 +168,7 @@ describe('readable-align (A1-A6)', function() {
         }
     })
 
-    //A1: 方法之option容器(insert讀option先於data之判定; save先複製data再讀option, data無效者不讀option)
+    //A1: 方法之option容器(insert讀option先於data之判定; save先判定並複製data再讀option, 無數據者亦讀option, 帳本R-EMPTYOPT-01)
     describe('A1 option container unreadable: methods', function() {
         let bads = [
             { key: 'revoked Proxy', mk: revoked },
@@ -206,12 +206,12 @@ describe('readable-align (A1-A6)', function() {
             let out = await t.ob.run(() => t.wo.insert(null, revoked()))
             chkReject(out, 'insert', FIXED('option'))
         })
-        it('control: save with invalid data does not read the option (returns [] without events, unchanged)', async function() {
+        it('save: invalid data with an unreadable option rejects on the option (R-EMPTYOPT-01), unreadable data with an unreadable option rejects on the data', async function() {
             let t = mk()
             let out = await t.ob.run(() => t.wo.save(null, revoked()))
-            assert.strict.equal(out.ok, true)
-            assert.deepStrictEqual(out.val, [])
-            assert.strict.equal(out.evs.length, 0)
+            chkReject(out, 'save', FIXED('option'))
+            out = await t.ob.run(() => t.wo.save(revoked(), revoked()))
+            chkReject(out, 'save', FIXED('data'))
         })
     })
 

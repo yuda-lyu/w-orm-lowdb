@@ -132,9 +132,32 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 | `selectByPk` 之 `pk` | reject(`invalid pk: must be a readable value`)，`error` 事件恰一次(`data` 為 `null`) |
 | `opt.url`、`opt.db`、`opt.cl`、`opt.useCache`、`opt.autoGenPk` | 建構時同步 throw(`invalid opt.<名>: must be a readable value`) |
 
-**選項容器本身不可讀**(`option`、建構時之 `opt` 為已撤銷之 `Proxy`、`get` 陷阱拋錯等，讀其成員即拋錯)者，訊息為 `invalid option: must be a readable value`(`insert`、`save` 之 `option`；`insert` 讀 `option` 先於判定 `data`，`save` 先複製 `data` 再讀 `option` 且 `data` 無效者不讀)與 `invalid opt: must be a readable value`(建構時同步 throw)；**容器可讀而其成員為拋錯之存取器**(`opt.<鍵>`、`option.returnList`、`option.autoInsert`)者，訊息為 `invalid <容器>.<鍵>: must be a readable value`；皆走原失敗通道，不轉出存取器或陷阱拋出之文字。
+**選項容器本身不可讀**(`option`、建構時之 `opt` 為已撤銷之 `Proxy`、`get` 陷阱拋錯等，讀其成員即拋錯)者，訊息為 `invalid option: must be a readable value`(`insert`、`save` 之 `option`；`insert` 讀 `option` 先於判定 `data`，`save` 先判定並複製 `data` 再讀 `option`；無數據時亦讀取)與 `invalid opt: must be a readable value`(建構時同步 throw)；**容器可讀而其成員為拋錯之存取器**(`opt.<鍵>`、`option.returnList`、`option.autoInsert`)者，訊息為 `invalid <容器>.<鍵>: must be a readable value`；皆走原失敗通道，不轉出存取器或陷阱拋出之文字。
 
 **資料內巢狀之不可讀值**(`id` 值、列之成員、陣列其後之元素、各欄位值為已撤銷之 `Proxy` 或拋錯之存取器等)由複製資料時讀取，其拋錯者與頂層 `data` 不可讀同一通道(`invalid data: must be a readable value`，`error` 事件恰一次且 `data` 引數為 `null`，資料庫不變)；複製處不分辨拋出之原因，故無法複製者(原型為 `null` 之 `Date`、過深之巢狀等)亦同此訊息。複製之後讀取原型上之存取器等所拋出之外來值，維持原通道與原訊息(經診斷遮罩，見下節)。**入口階段(`option` 之讀取、`data` 之判定與複製)之拒絕，`error` 事件之 `data` 引數一律為 `null`**(不把不可讀之值交給訂閱函數)；入口階段之後之拒絕(如 `invalid id`、Date 年份範圍外)與逐筆失敗，`data` 維持為複製或該筆，不變。
+
+### 輸入之列與未給之欄 (Rows and fields that are not given)
+
+適用於 `insert`、`insertBulk`、`save`、`del`，`w-orm-*` 系列一致：
+
+| 輸入 | 處置 |
+|---|---|
+| 同一物件於一批內出現多次而未帶 `id`，如 `insert([row, row])` | 各自為一列，各自補 `id`；呼叫端之物件不被改寫。帶 `id` 者為同批同主鍵：`insert` 跳過後者，`insertBulk` 整批 reject，`save` 依序套用 |
+| 值為 `undefined` 之欄 | 視為未給：新增之列不存入該鍵；`save` 既有之列保留庫內之值，且不計為變更。要清空欄位者給 `null` |
+| 巢狀物件內值為 `undefined` 之鍵 | 同上，不論深度。`save` 為深層合併，故庫內同名之巢狀鍵保留其值 |
+| 陣列內之 `undefined` 與空位 | 保留位置，存為 `null`；`save` 更新既有陣列時，該位置原有元素者保留原元素(陣列依索引合併) |
+| `[{}]`(唯一之元素為沒有可列舉欄位之物件) | 一列沒有主鍵之資料：`insert`、`insertBulk`、`save` 補 `id` 後寫入(`autoGenPk` 為 `false` 者整批 reject)，`del` 該筆 `ok: 0` |
+| 無數據：`[]`、`{}`、`[null]`、`['']`、`[NaN]`、`[[]]`，及不是物件亦不是陣列者 | 不寫入亦不發事件：`insert`、`insertBulk` 回 `{ n: 0, nInserted: 0, ok: 1 }`(`insert` 之 `returnList` 為 `true` 者回 `[]`)，`save`、`del` 回 `[]`；惟 `insert`、`save` 之 `option` 不可讀者仍整批 reject |
+| `save` 同批內 `id` 相同者 | 依輸入次序套用，以最後一筆為準；較後者未給之欄保留較前者所寫之值 |
+
+`change` 事件之 `data` 為輸入之複本，值為 `undefined` 之鍵仍在其內。
+
+### `save` 之合併與比對 (How `save` merges and compares)
+
+- 更新既有之列時逐欄合併，不論深度：庫內值與新值皆為一般物件者依鍵、皆為陣列者依索引往內合併；其餘以新值整個取代，如庫內為陣列而新值為物件，或新值為 `Date`、`Buffer`、型別陣列、`Map`、類別實例。
+- 本套件以 JSON 存檔，`Buffer`、型別陣列、`Map` 等讀回為一般物件，故庫內為此類值而新值為一般物件者仍往內合併；要整個取代者先存 `null` 再存新值。
+- 存入後之內容與庫內相同者不寫入而回 `nModified: 0`，含 `Date`、`NaN`、`Map`、`Buffer` 等經 JSON 存入後會改變之值者亦同。
+- `option.autoInsert` 僅嚴格之 `false` 才不插入；未給或給了而不是布林者(`null`、`0`、`''` 等)取預設 `true`。
 
 ### 診斷輸出與錯誤值之遮罩：`opt.logDetail` 與 `opt.funLog` (Diagnostic output)
 
@@ -179,6 +202,16 @@ let wf = WOrmLowdb({
 
 原本被接受或被靜默放行之條件，現改為 reject，不設過渡期。
 
+- 變更(輸入之列與未給之欄，晚於 1.0.114，`w-orm-*` 系列一致，不提供相容選項；現行規則見上文〈輸入之列與未給之欄〉)：
+  1. `save` 之值為 `undefined` 之欄：原本庫內沒有該欄者(含巢狀物件內之鍵)每次皆寫入並回 `nModified: 1`；現視為未給，其餘內容相同者不寫入而回 `nModified: 0`。儲存內容不變(JSON 本不存該鍵)。以 `nModified` 計數者留意。
+  2. 同一物件於一批內出現多次而未帶 `id`，如 `insert([row, row])`：原本 `insert` 只寫入一筆，`insertBulk` 整批 reject(`can not insertBulk by existed id[...]`)，`save` 只存成一筆；現各自補 `id`，寫入多筆。只要一筆者先行去除重複。
+  3. 同一物件既為某一列，又為另一列之欄值：原本該欄值被補上 `id`；現欄值不變。
+  4. `data` 為 `[{}]`：原本視為無數據，回 `{ n: 0, nInserted: 0, ok: 1 }` 或 `[]`；現為一列沒有主鍵之資料，`insert`、`insertBulk`、`save` 補 `id` 後寫入(`autoGenPk` 為 `false` 者整批 reject)，`del` 該筆 `ok: 0`。不要寫入空列者先行濾除；不在陣列內之 `{}` 仍為無數據。
+  5. `save` 無數據(如 `[]`)，而 `option` 或 `option.autoInsert` 讀取即拋錯：原本回 `[]`；現整批 reject，訊息與事件同有數據時。
+  6. `save` 更新既有之列，某欄之庫內值為陣列而新值為一般物件、`Buffer` 或型別陣列者：原本依序為保留舊陣列、整批 reject、逐元素混入舊陣列；現以新值整個取代。兩者皆為一般物件或皆為陣列者不變，仍往內合併。
+  7. `save` 之列含 `Date`、`NaN`、`Map`、`Buffer` 等經 JSON 存入後會改變之值者：原本同值再存每次皆寫入並回 `nModified: 1`；現內容相同者不寫入而回 `nModified: 0`。以 `nModified` 計數者留意。
+  8. `save` 之 `option.autoInsert` 為 `null`、`0`、`''`、`NaN`：原本視為 `false`，主鍵不存在者不插入；現取預設 `true` 而插入。不插入者須給 `false`。
+  9. `save` 同批內同一 `id` 出現多次，且同一欄先後皆給 `Buffer` 或型別陣列者：原本 `Buffer` 令整批 reject，型別陣列存成陣列；現與分次呼叫之結果相同。
 - 移除：白名單以外之全部 `mingo` 運算子(`$not $nor $regex $options $exists $type $mod $elemMatch $size $all $expr $where $bitsAllSet` 等)；`RegExp` 值(`{ name: /x/i }`、`$in: [/x/]`)；陣列字面值之等值、巢狀物件等值(`{ tags: ['x', 'y'] }`、`{ o: { k: 1 } }`)與 `$elemMatch`、`$all`、`$size`(欄位值為陣列時，純量與 `$in` 條件之元素比對語意仍保留)；點路徑(`{ 'o.k': 1 }`)。需要時請 `select()` 後於記憶體過濾。
 - 改為 reject(原本靜默放行)：不是條件物件之 `find`(`null`、`[]`、`'x'`、`123`、`true`、函數、`Date`、`Map`、`Set`、僅含 Symbol 鍵之物件、條件在原型上之物件)，原本 `select(find)` 回傳全部數據、`delAll(find)` 刪除全部數據(帶自有鍵之類別實例原本即由 `mingo` 拒收，訊息為 `query criteria must be an object`，現統一為 `invalid find`)；`undefined` 值(`{ age: undefined }`、`$eq: undefined` 原本命中欄位為 null 或缺欄之數據，`$in: [undefined]` 原本無命中，稀疏陣列之洞原被當缺欄)；`NaN`、`Infinity`、函數、`Symbol` 之值；`$nin: []`、`$and: []`、`$or: []`、`$and: [{}]`、`$or: [{}]`、`{ age: {} }`；不合文法之欄名、存取器與不可列舉鍵；巢狀深度超過 32、`$in` 超過 10000 項。
 - 新行為：條件內之 Date 可命中(原本因數據為 ISO 字串而條件為 Date，`$eq`、`$gt`、`$gte`、`$lt`、`$lte`、`$in` 恆不命中，`$ne`、`$nin` 恆命中，`delAll` 因而可能刪除全部)；Date 範圍比較之限制見上。

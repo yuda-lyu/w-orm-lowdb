@@ -116,8 +116,8 @@ describe('diaglog-wo', function() {
             assert.deepStrictEqual(bads, [], `下列站點未經單一出口:\n${bads.join('\n')}`)
         })
 
-        it('R-DIAG-01-5 (D1單一實作)src內不自寫遮罩與診斷模組: 僅WOrmLowdb.mjs一檔, 診斷出口與秘密導出皆取自wsemi, 不靜態import Node內建util, 程式碼內無遮罩字樣***與自寫之遮罩函數', function() {
-            assert.deepStrictEqual(fs.readdirSync(SRC).sort(), ['WOrmLowdb.mjs'])
+        it('R-DIAG-01-5 (D1單一實作)src內不自寫遮罩與診斷模組: 僅WOrmLowdb.mjs與五個列處理函數, 診斷出口與秘密導出皆取自wsemi, 不靜態import Node內建util, 程式碼內無遮罩字樣***與自寫之遮罩函數', function() {
+            assert.deepStrictEqual(fs.readdirSync(SRC).sort(), ['WOrmLowdb.mjs', 'cloneRows.mjs', 'dropUndefined.mjs', 'hasRows.mjs', 'isSameJson.mjs', 'mergeRow.mjs'])
             let s = fs.readFileSync(path.join(SRC, 'WOrmLowdb.mjs'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
             let code = s.split(/\r?\n/).map(stripLineComment).join('\n')
             assert.ok(/import getDiag from 'wsemi\/src\/getDiag\.mjs'/.test(code) && /import getDiagSecrets from 'wsemi\/src\/getDiagSecrets\.mjs'/.test(code))

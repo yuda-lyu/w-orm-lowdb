@@ -1,7 +1,7 @@
 import assert from 'assert'
 import w from 'wsemi'
 import fs from 'fs'
-import cloneDeep from 'lodash-es/cloneDeep.js'
+import cloneRows from '../src/cloneRows.mjs'
 import WOrm from '../src/WOrmLowdb.mjs'
 import { mkObserver } from './lib/mkObserver.mjs'
 
@@ -125,7 +125,20 @@ describe('readable-probe', function() {
             }),
         },
         //修前isestr(標籤式isstr)於標籤為String者另讀length; 現行isestr只收原始值而chkReadable預設只讀標籤, length不讀, 故為可讀(str: false, 規則二.4對照: chkReadable(v)=標籤); 資料型站點之判斷函數不讀, 為可讀而無效(早退)
-        { key: 'object with a String tag whose length getter throws', msg: 'strlen-boom', str: false, bol: false, data: 'early', mk: () => ({ [Symbol.toStringTag]: 'String', id: 'z1', get length() { throw new Error('strlen-boom') } }) },
+        {
+            key: 'object with a String tag whose length getter throws',
+            msg: 'strlen-boom',
+            str: false,
+            bol: false,
+            data: 'early',
+            mk: () => ({
+                [Symbol.toStringTag]: 'String',
+                id: 'z1',
+                get length() {
+                    throw new Error('strlen-boom')
+                },
+            }),
+        },
         //iseobj之for...in走訪含原型鏈; 純量站點不讀
         {
             key: 'object whose prototype is a Proxy with throwing ownKeys',
@@ -487,7 +500,7 @@ describe('readable-probe', function() {
             { key: 'function', mk: () => () => 1 },
             { key: 'symbol', mk: () => Symbol('s') },
             { key: 'bigint', mk: () => 1n },
-            { key: 'String object', mk: () => new String('id') },
+            { key: 'String object', mk: () => Object('id') },
         ]
         for (let entry of entries) {
             describe(entry.key, function() {
@@ -513,37 +526,54 @@ describe('readable-probe', function() {
         it('insert: a transparent Proxy around a valid record and a valid getter-based record are accepted', async function() {
             let wo = mk('ctl-valid')
             let ob = mkObserver(wo)
-            let rec = { get id() { return 'g1' }, a: 1 }
+            let rec = {
+                get id() {
+                    return 'g1'
+                },
+                a: 1,
+            }
             let out = await ob.run(() => wo.insert([new Proxy({ id: 'p1' }, {}), rec]))
             assert.strict.equal(out.ok, true)
             assert.deepStrictEqual(out.val, { n: 2, nInserted: 2, ok: 1 })
             assert.deepStrictEqual((await snap(wo)).map((v) => v.id), ['g1', 'p1'])
         })
-        it('insert: the [0] getter of a valid one-element array is read exactly as often as isearr plus cloneDeep read it (no extra read by the probe)', async function() {
-            //spec(R-WRITE-ERR-01規則7): 判斷函數回true(有效)時不探, 有效資料之讀取次序與次數同修前; 基準為對同形陣列單獨呼叫isearr與cloneDeep之讀取次數
+        it('insert: the [0] getter of a valid one-element array is read exactly as often as isearr plus cloneRows read it (no extra read by the probe)', async function() {
+            //spec(R-WRITE-ERR-01規則7): 判斷函數回true(有效)時不探, 有效資料之讀取次序與次數同修前; 基準為對同形陣列單獨呼叫isearr與cloneRows之讀取次數
             let mkCounted = () => {
                 let a = [0]
                 let h = { n: 0 }
-                Object.defineProperty(a, '0', { get() { h.n++; return { id: 'e1' } }, enumerable: true })
+                Object.defineProperty(a, '0', {
+                    get() {
+                        h.n++
+                        return { id: 'e1' }
+                    },
+                    enumerable: true,
+                })
                 return { a, h }
             }
             let base = mkCounted()
             w.isearr(base.a)
-            cloneDeep(base.a)
+            cloneRows(base.a)
             assert.strict.ok(base.h.n >= 2, 'baseline should read [0] at least twice')
             let wo = mk('ctl-elem-count0')
             let t = mkCounted()
             let r = await wo.insert(t.a)
             assert.deepStrictEqual(r, { n: 1, nInserted: 1, ok: 1 })
             assert.deepStrictEqual((await snap(wo)).map((v) => v.id), ['e1'])
-            assert.strict.equal(t.h.n, base.h.n, 'reads of [0] should equal isearr + cloneDeep')
+            assert.strict.equal(t.h.n, base.h.n, 'reads of [0] should equal isearr + cloneRows')
         })
         it('insert: the [1] getter of a valid two-element array is read once (by cloneDeep only)', async function() {
             //spec(R-WRITE-ERR-01規則7): 探針範圍不擴大(length為2時判斷函數不讀任何元素, 探針亦不讀)
             let wo = mk('ctl-elem-count1')
             let a = [{ id: 'c0' }, 0]
             let hits = 0
-            Object.defineProperty(a, '1', { get() { hits++; return { id: 'c1' } }, enumerable: true })
+            Object.defineProperty(a, '1', {
+                get() {
+                    hits++
+                    return { id: 'c1' }
+                },
+                enumerable: true,
+            })
             let r = await wo.insert(a)
             assert.deepStrictEqual(r, { n: 2, nInserted: 2, ok: 1 })
             assert.strict.equal(hits, 1, 'element [1] should be read once by cloneDeep only')

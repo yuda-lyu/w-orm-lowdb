@@ -1,6 +1,7 @@
 import assert from 'assert'
 import w from 'wsemi'
 import fs from 'fs'
+import util from 'util'
 import WOrm from '../src/WOrmLowdb.mjs'
 import { mkObserver } from './lib/mkObserver.mjs'
 
@@ -134,6 +135,7 @@ describe('write-pre-error', function() {
     }
 
     //thrownValues, 呼叫端存取器拋出之值之型別(帳本規則1: 含拋出值本身無法轉為字串者, error事件仍恰一次): reject之值為拋出者本身, 事件之訊息為字串(msg)
+    //selfOrCopy, 自帶函數(如toString)之物件: 交出者為拋出者本身或去除該函數之副本, 依共用診斷函數之版本而定, 兩者皆合乎規則; 事件之訊息為msgs之一. 帶秘密者(hasSecret)只可為副本
     let thrownValues = [
         { key: 'Error', mk: () => new Error('plain-boom'), msg: 'plain-boom' },
         { key: 'string', mk: () => 'str-boom', msg: 'str-boom' },
@@ -165,7 +167,22 @@ describe('write-pre-error', function() {
                     },
                 }
             },
-            msg: 'unknown error',
+            selfOrCopy: true,
+            msgs: ['unknown error', '[object Object]'],
+        },
+        {
+            key: 'object with a secret whose toString throws',
+            mk: () => {
+                return {
+                    secret: MARK,
+                    toString() {
+                        throw new Error('toString-boom')
+                    },
+                }
+            },
+            selfOrCopy: true,
+            hasSecret: true,
+            msgs: ['unknown error', '[object Object]'],
         },
     ]
 
@@ -296,8 +313,8 @@ describe('write-pre-error', function() {
             //del之id於逐筆讀取(ok為0, 見unit-diaglog-wire), 不在此列
             if (entry.fn !== 'del') {
                 for (let tv of thrownValues) {
-                    it(`thrown value (${tv.key}) from an inherited id accessor (read after the copy): rejects with the thrown value, one error event with string message "${tv.msg}", data is the copy, no change`, async function() {
-                        //帳本規則1: 拋出值本身無法轉為字串者(null原型物件、message存取器拋錯、toString拋錯)亦須恰發出一次error事件(外審agy-opus F-01), reject之值為拋出者本身
+                    it(`thrown value (${tv.key}) from an inherited id accessor (read after the copy): rejects with ${tv.selfOrCopy === true ? 'the thrown value or its copy' : 'the thrown value'}, one error event with string message "${tv.msg ?? tv.msgs.join('" or "')}", data is the copy, no change`, async function() {
+                        //帳本規則1: 拋出值本身無法轉為字串者(null原型物件、message存取器拋錯、toString拋錯)亦須恰發出一次error事件(外審agy-opus F-01), reject之值為拋出者本身(自帶函數者可為副本, 見thrownValues)
                         let snapBefore = await snap(wo)
                         msgGetterHits = 0
                         let thrown = tv.mk()
@@ -309,7 +326,14 @@ describe('write-pre-error', function() {
                         let out = await ob.run(() => entry.call(wo, d))
                         let ev = chkEv(out, entry)
                         assert.strict.equal(typeof ev.err, 'string', `${entry.fn} error event message should be a string`)
-                        if (tv.failClosed === undefined) {
+                        if (tv.selfOrCopy === true) {
+                            let isSelf = Object.is(out.err, thrown)
+                            assert.strict.ok(tv.hasSecret !== true || !isSelf, `${entry.fn} should not reject with the thrown value that has a secret`)
+                            assert.strict.ok(isSelf || (out.err !== null && typeof out.err === 'object'), `${entry.fn} should reject with the thrown value or its copy`)
+                            assert.strict.equal(Object.getPrototypeOf(out.err), Object.prototype, `${entry.fn} copy keeps the built-in prototype`)
+                            assert.strict.ok(tv.msgs.includes(ev.err), `${entry.fn} error event message, got "${ev.err}"`)
+                        }
+                        else if (tv.failClosed === undefined) {
                             assert.strict.ok(Object.is(out.err, thrown), `${entry.fn} should reject with the thrown value itself`)
                             assert.strict.equal(ev.err, tv.msg, `${entry.fn} error event message`)
                         }
@@ -321,6 +345,7 @@ describe('write-pre-error', function() {
                             assert.strict.equal(msgGetterHits, 0, `${entry.fn} the caller's getter must not run`)
                         }
                         assert.strict.ok(!ev.err.includes(MARK), `${entry.fn} message should not echo data values`)
+                        assert.strict.ok(!util.inspect(out.err).includes(MARK), `${entry.fn} the rejected value should not carry the secret`)
                         assert.strict.ok(ev.data !== null && ev.data !== d, `${entry.fn} error event data is the copy (not an entry-stage rejection, unchanged)`)
                         await chkAfter(snapBefore)
                     })
@@ -354,12 +379,10 @@ describe('write-pre-error', function() {
                     assert.strict.notEqual(out.err.message, FIXED('option.autoInsert'))
                     await chkAfter(snapBefore)
                 })
-                it('invalid data with bad option: returns [] without reading the option (control, unchanged)', async function() {
+                it('invalid data with bad option: rejects with the option error, as with data (R-EMPTYOPT-01)', async function() {
                     let snapBefore = await snap(wo)
                     let out = await ob.run(() => wo.save(null, optGetterThrows('autoInsert')))
-                    assert.strict.equal(out.ok, true)
-                    assert.deepStrictEqual(out.val, [])
-                    assert.strict.equal(out.evs.length, 0)
+                    chkRej(out, entry, FIXED('option.autoInsert'), /opt-boom/)
                     await chkAfter(snapBefore)
                 })
             }
