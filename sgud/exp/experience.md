@@ -59,7 +59,7 @@
 - **`util.types` 可用**: rollup 對 Node 內建模組不要求列入 external(`rollupFiles` 文件明載「Node內建模組除外」,實建置僅警告 `output.globals` 未命名 `util`),reladb 首版因誤以為不可用而棄用 `util.types`,致無法安全辨識 Proxy/包裝物件/二進位內部槽;本套件改用後與 w-serv-orm 一致.不用 `instanceof`(會觸發原型鏈上 Proxy 的 trap)是同一道理.
 - **假陽性測試的辨認法**: 把「被測分支整個拿掉」做成變異;thenable 測試曾因 reject promise 在 `then` 內才建立而對「移除 thenable 分支」仍全綠.凡「應被吞下的 rejection」測試,promise 須在被測呼叫**之前**建立,並斷言 `then` 確被呼叫.
 - **等價變異要明示**: 放一個確定等價的變異(如多一個 microtask)確認變異腳本能報「存活」,並在報告註記,不要把它當缺口去補測.
-- 本輪探針/變異/golden 產生腳本已備份於 `C:\opensrcOper\dnow\20261028054319\agent-out\lowdb-run01-evidence\tools\`(`genGolden.mjs`、`mutate.mjs`、`mutate2.mjs`、`probeFmt.mjs`、`buildDist.mjs`、`demo.mjs`、`runIn.mjs`、`listLinks.mjs`、`verifyRound2.mjs`),本機 `./tmp/` 已清除.
+- 本輪探針/變異/golden 產生腳本已另行備份,不隨本套件發布(`genGolden.mjs`、`mutate.mjs`、`mutate2.mjs`、`probeFmt.mjs`、`buildDist.mjs`、`demo.mjs`、`runIn.mjs`、`listLinks.mjs`、`verifyRound2.mjs`),本機 `./tmp/` 已清除.
 - **Edit/Write 工具在本 repo 皆保持 CRLF**(`grep -c $'\r$'` 全檔等於行數);勿以腳本改檔造成混合換行.
 - 作業: 守門 hook 禁 `cd`、heredoc、`node -e` 寫檔;`node -e` 僅用於讀取(JSON 摘要).
 
@@ -68,14 +68,14 @@
 - **迴避的坑:不得自行補遮罩邏輯**.遷移時唯一新增之判斷是「哪些 reject 是外來值、哪些是套件固定詞彙」,以 module 層 `WeakSet`(`mkErr` 登錄、`isOwnErr` 判定)解,不讀錯誤物件任何屬性(Proxy 亦安全);所有遮罩仍經 `diag.err`/`diag.mask`.catch 站點內同時會收到自身 `throw`(固定詞彙)與外來值,不能一律包 `diag.err`,否則含憑證樣式之鍵名/主鍵(如 `password=…`)會被誤遮.
 - **lowdb 之 reject 清單為空**:儲存路徑以 `paths` 宣告只入 detail 清單(Q3 對外錯誤值不遮路徑),故 `diag.err` 在本套件只靠樣式規則(網址帳密、`password=`/`token=`/`"password":` 鍵值對、Bearer)生效.測試探針須用樣式型憑證,不能用「登錄的密碼」(語料之 `ctx.sec.password` 無法登錄於 lowdb).
 - **真實外來錯誤源**(不 mock):① 損毀之資料庫檔使 `lowdb.read()` 拋 `SyntaxError`,V8 訊息在內容 ≤ 約 20 字元時整段帶出(`Unexpected token 'p', "password=… }" is not valid JSON`),可一次打到整批 7 站;**測試須先自檢前提**(`JSON.parse` 該內容之訊息含憑證),以免他版 Node 訊息格式改變而空轉.② 逐筆站:del 用「原型上可列舉存取器 `id`」(`get(v,'id')` 首讀即拋);save 用「合併階段才拋」之存取器——getter 內以 `new Error().stack.indexOf('merge')` 判斷呼叫端為 lodash `merge`,避免依賴讀取次數.
-- **語料 wire 案怎麼接**:語料以 `ctx.sec.password` 當秘密,lowdb 之秘密是檔案路徑,故令 `ctx.sec.password = 一個不存在之相對 url`(`zzWireQ9x7Kd/zzDbQ9fileK`,從不讀寫)並由 `select({ $foo: 1 })` 觸發 error 訂閱函數(`procFind` 在讀檔前拒收,零磁碟存取)再拋 `make(ctx)` 之值,取 funLog 之 detail 給 `verify`.**不要用 repo 內真實路徑當「密碼」**:語料以 5 字元窗比對,`file:///C:/opensrc/…` 之堆疊行會與路徑片段誤報洩漏.新增之 wire 案未登錄於處置表時,第一個測試判紅(強迫逐案處置).
+- **語料 wire 案怎麼接**:語料以 `ctx.sec.password` 當秘密,lowdb 之秘密是檔案路徑,故令 `ctx.sec.password = 一個不存在之相對 url`(`zzWireQ9x7Kd/zzDbQ9fileK`,從不讀寫)並由 `select({ $foo: 1 })` 觸發 error 訂閱函數(`procFind` 在讀檔前拒收,零磁碟存取)再拋 `make(ctx)` 之值,取 funLog 之 detail 給 `verify`.**不要用 repo 內真實路徑當「密碼」**:語料以 5 字元窗比對,含本機路徑之堆疊行會與路徑片段誤報洩漏.新增之 wire 案未登錄於處置表時,第一個測試判紅(強迫逐案處置).
 - **wire 案處置表紅燈時以失敗訊息之差集為準**(orm233,wsemi 1.9.36: 派工說新增 A11,實際差集為 A11、C14、U22 三案,語料 wire 案共 23): 判定是否適用須追診斷輸出路徑——查 `src` 的 import(只有 `getDiag`、`getDiagSecrets`)與 wsemi `getDiag.mjs`、`getDiagSecrets.mjs` 之 import 皆不含 `genDiagFunLog`,再看本套件 `getDiag(opt, {…})` 之宣告(有 `paths`、`safeKeys`;無 `codes`、`types`、`conns`),不只 Grep `src` 有無字樣.處置表測試內寫死之案數(`20`)與 `na` 計數須同步改.
 - **fail-closed 之外顯影響**:`diag.err` 對「自有存取器屬性之物件」回副本(`{ message: '[Getter/Setter]' }`),使 `unit-write-pre-error` 之「拋出 `{ get message() { throw } }` → reject 為拋出者本身、事件訊息 `unknown error`」型不再成立(getter 不被執行是改善);該案期望依新規則更新並載入 README/帳本,不是放寬.
 - **logDetail 之 util.inspect 差異**:wsemi 副本不沿用使用端原型,`class MyErr extends Error {}` 之副本 `name` 屬性保留為 `MyErr`,但 `util.inspect` 依 `constructor.name` 顯示 `Error: …`(第 153 項自製版曾以子原型保留);屬規格明定之取捨(副本原型一律內建),已入 README 與接線測試,**未**當作 wsemi 缺陷.
 - **變異腳本**:`mocha --reporter json --reporter-option output=<檔>` 取失敗標題,以標題前綴 `[靜態]` 分開計「行為測試殺死」與「靜態盤點殺死」;每變異用「`from` 恰出現 1 次」之取代並要求原始碼確有變動.等價變異(`procPk` 之固定訊息不含資料)僅靜態盤點抓到,於報告明示.
 - **打包驗證**:以 `toolg/gDistRollup.mjs` 同設定建到 tmp 並實跑 UMD(insert、change 訂閱函數拋錯之 funLog、損毀檔之 reject 遮罩);wsemi 之診斷模組不含靜態 Node 內建 import,UMD 內唯一之 `require("util")` 來自 lodash 之 `nodeUtil`.
 - 測試鎖等待:本機常有他套件持鎖,單次 `--lock` 等 1.5–2 分鐘,合併成少次執行(變異腳本內部串行跑 27 變體 + 基準,一次 33 秒).
-- 本輪探針/變異/建置腳本備份於 `C:\opensrcOper\dnow\20261029002013\agent-out\mig-lowdb-evidence\`,本機 `./tmp/mig-lowdb/` 已清除.
+- 本輪探針/變異/建置腳本另行備份,不隨本套件發布,本機 `./tmp/mig-lowdb/` 已清除.
 
 ## wsemi 判斷函數不拋錯後之防線修復(olw492i)(2026-11-19)
 
@@ -120,3 +120,12 @@
 - **核實派工前提,別照單釘**: 派工寫「寫入之列只含自有可列舉之欄位(現況即如此)」,探針實測 `insert`/`insertBulk`/`save` 插入路徑成立,但 `save` 更新既有列之合併路徑(`merge({}, v)` 以 `keysIn`)會併入原型上之可列舉非 id 欄位(帶 `extra` 之原型列,庫內該列多出 `extra`).未改(與 `id` 無關、逾出「上列以外行為不變」),列需裁示;測試只釘成立之路徑,不把不一致釘成規格.
 - **他庫探針之作法**: 以他庫已安裝之 `src` 直接 `import`、資料庫位置全落本庫 `./tmp/olw569/other/<庫>/`(不在他庫內寫檔),種子列取與繼承值同 id 者以顯出「跳過/覆寫/刪除」;level 與 lmdb 之 40 格輸出逐格相同,且與本庫修前同形.mongodb、postgresql、reladb、mdb 需資料庫服務,以唯讀程式碼判定(結果見該輪報告).
 - **變異腳本**: `tmp/olw569/mutate.mjs`(副本於 `./tmp/olw569/mut/<名>`,以 `child_process.spawnSync` 起 mocha、`windowsHide:true`,整支包在單一 `quiet-run --lock` 內),因 `./tmp/…/mut/<名>/test` 位於 repo 之下,`node_modules` 由上層解析,不必複製或連結;`./tmp` 隨結案清除.
+
+## `save` 以給了之欄整個取代(R-MERGETYPE-01 改寫)(2026-12-26)
+
+- **期望值取「該新值單獨存入另一列後讀回之值」**: 庫內 24 種 × 新值 24 種之全表不必逐格寫應然值,亦不取自被測之更新路徑;種類須含彼此前段相同之陣列與鍵互為子集之物件,否則往內合併與整個取代之結果相同而測不出.
+- **釘住舊行為之測試不只在合併專檔**: 除 `unit-savetype`、`unit-rowinput` 外,事件之 `data` 與 `res`、字串良構、原型上之欄位、名為 `__proto__` 之鍵、`src` 檔案清單之靜態掃描皆有.改 `src` 後先以原測試整套跑一次,逐一確認紅者之原因,比只搜 `merge` 字樣可靠.
+- **以呼叫堆疊含 `merge` 判斷「合併階段才拋」之存取器已不適用**(上文〈診斷與遮罩遷移至 wsemi 共用實作〉所記之觸發法): 更新既有列只取自有欄位,最外層之繼承存取器於入口檢核之後不再被讀取.改以巢狀物件之繼承存取器觸發: 先不拋錯跑一次數出讀取次數,再令最後一次(寫入前之再檢核)拋錯.
+- **取 `vIn` 後之再檢核仍不可省**: 入口檢核會讀取繼承之存取器,存取器可於此時把自有欄位改寫為孤立代理;測試以改寫自有欄位之存取器觸發.
+- **`{ ...vv, ...vIn }` 與 `Object.fromEntries` 皆以定義屬性建立**: 自有鍵 `__proto__` 為一般欄名而不改到原型;改寫成逐鍵賦值即失去此性質.
+- **`new SharedArrayBuffer(0).slice(0)` 於 V8 拋錯**(長度大於 0 者正常): 複製改以 `new Uint8Array(新).set(new Uint8Array(舊))`,且測試須含長度 0.

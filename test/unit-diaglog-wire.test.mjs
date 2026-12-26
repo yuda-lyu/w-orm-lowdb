@@ -366,28 +366,32 @@ describe('diaglog-wire', function() {
             assert.deepStrictEqual(evs, [['del', 'up2 mysql://***@h/db end']])
         })
 
-        it('save逐筆站點: 合併階段(lodash merge讀繼承存取器)拋出含憑證之錯誤, 該筆ok為0、err已遮罩, error事件之訊息同', async function() {
+        it('save逐筆站點: 更新既有列之再檢核(讀巢狀物件之繼承存取器)拋出含憑證之錯誤, 該筆ok為0、err已遮罩, error事件之訊息同', async function() {
             let w = wo(mkOpt())
             await w.insert({ id: 'k1', v: 1 })
+
+            // mkItem, 巢狀物件之繼承存取器讀取超過limit次後拋錯; 先數出全部讀取次數, 再令最後一次(更新時之再檢核)拋錯
+            let nRead = 0
+            let mkItem = (limit) => {
+                let sub = Object.create({
+                    get note() {
+                        nRead++
+                        if (nRead > limit) {
+                            throw new Error(`up3 mysql://root:${SECRET}@h/db end`)
+                        }
+                        return 'n'
+                    }
+                })
+                return { id: 'k1', v: 2, sub }
+            }
+            assert.deepStrictEqual((await w.save([mkItem(Infinity)])).map((v) => v.ok), [1])
+            let n = nRead
+            assert.ok(n >= 2, `入口檢核與再檢核各讀取一次以上: ${n}`)
+            nRead = 0
+
             let evs = []
             w.on('error', (m, d, msg) => evs.push([m, msg]))
-            class Item {
-                constructor() {
-                    this.id = 'k1'
-                    this.v = 2
-                }
-            }
-            Object.defineProperty(Item.prototype, 'note', {
-                enumerable: true,
-                configurable: true,
-                get() {
-                    if (new Error().stack.indexOf('merge') >= 0) {
-                        throw new Error(`up3 mysql://root:${SECRET}@h/db end`)
-                    }
-                    return 'n'
-                }
-            })
-            let res = await w.save([new Item()])
+            let res = await w.save([mkItem(n - 1)])
             assert.deepStrictEqual(res, [{ n: 1, nInserted: 0, nModified: 0, ok: 0, err: 'up3 mysql://***@h/db end' }])
             assert.deepStrictEqual(evs, [['save', 'up3 mysql://***@h/db end']])
         })
@@ -439,7 +443,7 @@ describe('diaglog-wire', function() {
             assert.deepStrictEqual(evs, [['select', expected], ['delAll', expected]])
         })
 
-        it('save逐筆(字串良構之前置檢核)與合併階段之invalid data: 逐筆err逐字原樣, error事件之訊息同', async function() {
+        it('save逐筆(字串良構之前置檢核)與更新既有列之再檢核之invalid data: 逐筆err逐字原樣, error事件之訊息同', async function() {
             let w = wo(mkOpt())
             await w.insert({ id: 'k1', v: 1 })
             let evs = []
@@ -450,22 +454,17 @@ describe('diaglog-wire', function() {
             assert.deepStrictEqual(res.map((v) => v.err), [e0, e1])
             assert.deepStrictEqual(evs, [['save', e0], ['save', e1]])
 
-            // 合併階段: 首次讀取為良構, 合併時(lodash merge讀繼承存取器)才為孤立代理, 走save合併路徑之invalid data
-            class Item {
-                constructor() {
-                    this.id = 'k1'
-                    this.v = 3
-                }
-            }
-            Object.defineProperty(Item.prototype, KP, {
-                enumerable: true,
-                configurable: true,
-                get() {
-                    return new Error().stack.indexOf('merge') >= 0 ? '\ud800' : 'ok'
+            // 更新既有列之再檢核: 前置檢核讀繼承存取器時自有欄位被改寫為孤立代理
+            let item = Object.create({
+                get flip() {
+                    this[KP] = '\ud800'
+                    return 'ok'
                 }
             })
+            item.id = 'k1'
+            item[KP] = 'ok'
             evs.length = 0
-            let r2 = await w.save([new Item()])
+            let r2 = await w.save([item])
             let e2 = `invalid data: string contains lone surrogate at [data[0].${KP}]`
             assert.deepStrictEqual(r2.map((v) => v.err), [e2])
             assert.deepStrictEqual(evs, [['save', e2]])
@@ -564,7 +563,7 @@ describe('diaglog-wire', function() {
             assert.strictEqual(count(code, /err: getErrMsg\(/g), 0)
         })
 
-        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰6處throw(chkDataDate、procPk、procWellFormed、insertBulk主鍵衝突、save逐筆之前置檢核與合併階段各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅3處(建構檢核、procFind之isoFind、select不可達之固定訊息)', function() {
+        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰6處throw(chkDataDate、procPk、procWellFormed、insertBulk主鍵衝突、save逐筆之前置檢核與更新既有列之再檢核各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅3處(建構檢核、procFind之isoFind、select不可達之固定訊息)', function() {
             let code = stripComments(fs.readFileSync(srcFile, 'utf8'))
             assert.strictEqual(count(code, /throw mkErr\(/g), 6)
             assert.strictEqual(count(code, /throw mkReadErr\(/g), 6)
