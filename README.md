@@ -109,6 +109,34 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 已知限制：`String` 包裝物件(`new String('...')`)僅檢核其字串值、不解包；`toJSON` 或自訂序列化之輸出不檢核。
 
+### 儲存位置之設定 (Options that decide where the rows are stored)
+
+`opt.url` 為資料庫檔案之路徑，`opt.db`、`opt.cl` 組成檔內之鍵 `<db>:<cl>`。給了而無效者一律拒絕，不改用預設，資料不會寫進沒有指定之位置。建構時同步 throw，不建立任何檔案，訊息不含所給之值：
+
+| 所給 | 結果 |
+|---|---|
+| `opt` 為 `undefined`、`null` | 全部用預設 |
+| `opt` 不是物件(字串、數字、函數、陣列、`Map`、`Date` 等) | throw `invalid opt: must be an object` |
+| `url`、`db`、`cl` 為 `undefined`、`null` | 用預設 `./db.json`、`worm`、`test` |
+| `url`、`db`、`cl` 不是字串，或為空字串 | throw `invalid opt.<名>: must be a non-empty string` |
+| `url`、`db`、`cl` 含孤立代理字元 | throw `invalid opt.<名>: string contains lone surrogate` |
+| `url` 之任一段(以 `/` 與 `\` 分段)以點結尾，如 `k.json.`、`a./b.json` | throw `invalid opt.url: must not end with a dot` |
+| `db`、`cl` 含冒號 | throw `invalid opt.<名>: must not contain a colon` |
+
+只有空白之字串，以及 `url` 之段落為 `.`、`..` 者照收。每個設定只讀一次。
+
+- 以點結尾之 `url` 於各平台皆拒絕：檔案總管等 Windows 程式去除結尾之點，開到的是另一個檔。
+- 冒號為鍵 `<db>:<cl>` 之分隔字元：`db: 'a:b', cl: 'c'` 與 `db: 'a', cl: 'b:c'` 之鍵同為 `a:b:c`，兩個資料表會寫在一起。檔案內既有之鍵不受影響，照原樣保留。
+- 只有大小寫不同之名稱(`k`、`K`)不在檢查之列：在 Windows 等不分大小寫之檔案系統，兩者為同一個檔案；`db`、`cl` 則區分大小寫。
+
+### 輸入之複製時點 (When the input is copied)
+
+`insert`、`insertBulk`、`save`、`del` 之資料與選項，以及 `select`、`delAll` 之條件，皆於呼叫當下(回傳 Promise 之前)讀取並複製，`w-orm-*` 系列一致。呼叫返回後即可改動或重複使用所給之物件(含 `Buffer`)，不必等寫入完成。
+
+- 尚未完成之每次呼叫各持有一份複本：同時送出 100 次、每次 1 MB 之 `Buffer`，約多用 100 MB 記憶體。大量寫入請逐次 `await`。字串之內容不複製。
+- `Error`、`URL` 與帶自訂 `Symbol.toStringTag` 之物件不複製，寫入時才讀取其內容；含此類值之列請於寫入完成後才改動。
+- 資料與選項不可讀者，仍於輪到該次操作時才 reject 並發 `error` 事件，次序在先前各次呼叫之後；`select`、`delAll` 之條件不合者，於呼叫當下即 reject 並發 `error` 事件。
+
 ### 主鍵之未帶與給了、不可讀之輸入 (Given primary key and unreadable input)
 
 **主鍵 `id` 只有三種「未帶」**：`undefined`、`null`、空字串(含鍵不存在)。`autoGenPk` 為 `true`(預設)時自動產生；為 `false` 時整批 reject(`can not <入口> by data[<k>] without valid id when autoGenPk is false`，`save` 亦同)。
@@ -123,12 +151,12 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 | `save`、`del` | 該筆 `ok: 0` 附 `err`(`save` 不再補新主鍵插入)，同批其他筆照常處理 |
 | `selectByPk` | 回傳 `null`(不 reject、不發事件) |
 
-**呼叫端給的值不可讀**(讀取即拋錯：拋錯之 `Symbol.toStringTag`、已撤銷之 `Proxy`、陷阱拋錯之 `Proxy`、唯一元素之 getter 拋錯之陣列等)者，不被當成「輸入無效」而早退、也不被當成選項預設值，而依原失敗通道以固定詞彙拒絕(不含拋出者之原訊息與值)；可讀而型別不符者(數字、字串等)行為不變：
+**呼叫端給的值不可讀**(讀取即拋錯：拋錯之 `Symbol.toStringTag`、已撤銷之 `Proxy`、陷阱拋錯之 `Proxy`、唯一元素之 getter 拋錯之陣列等)者，不被當成「輸入無效」而早退、也不被當成選項預設值，而依原失敗通道以固定詞彙拒絕(不含拋出者之原訊息與值)；可讀而型別不符者(數字、字串等)行為不變，惟 `opt` 與 `opt.url`、`opt.db`、`opt.cl` 給了而無效者拒絕，見〈儲存位置之設定〉：
 
 | 輸入 | 不可讀時 |
 |---|---|
 | `insert`、`insertBulk`、`save`、`del` 之 `data`(頂層，及資料內之 `id`、列、陣列元素、欄位值等巢狀值於複製時讀取而拋錯者) | 整批 reject(`invalid data: must be a readable value`)，`error` 事件恰一次(`data` 引數為 `null`)，資料庫不變，不補值、不替換 |
-| `insert` 之 `option.returnList` | 整批 reject(`invalid option.returnList: must be a readable value`)，`error` 事件恰一次(`data` 為 `null`) |
+| `insert` 之 `option.returnList`、`save` 之 `option.autoInsert` | 整批 reject(`invalid option.<名>: must be a readable value`)，`error` 事件恰一次(`data` 為 `null`) |
 | `selectByPk` 之 `pk` | reject(`invalid pk: must be a readable value`)，`error` 事件恰一次(`data` 為 `null`) |
 | `opt.url`、`opt.db`、`opt.cl`、`opt.useCache`、`opt.autoGenPk` | 建構時同步 throw(`invalid opt.<名>: must be a readable value`) |
 
@@ -150,7 +178,7 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 | 無數據：`[]`、`{}`、`[null]`、`['']`、`[NaN]`、`[[]]`，及不是物件亦不是陣列者 | 不寫入亦不發事件：`insert`、`insertBulk` 回 `{ n: 0, nInserted: 0, ok: 1 }`(`insert` 之 `returnList` 為 `true` 者回 `[]`)，`save`、`del` 回 `[]`；惟 `insert`、`save` 之 `option` 不可讀者仍整批 reject |
 | `save` 同批內 `id` 相同者 | 依輸入次序套用，以最後一筆為準；較後者未給之欄保留較前者所寫之值 |
 
-`change` 事件之 `data` 為輸入之複本，值為 `undefined` 之鍵仍在其內。
+`change` 事件之 `data` 為輸入之複本，值為 `undefined` 之鍵仍在其內；`res` 為回傳值之複本，監聽者改寫之不影響回傳值。
 
 ### `save` 之更新與比對 (How `save` updates and compares)
 
@@ -164,7 +192,7 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 - 只存入列之自有可列舉欄位，原型上之欄位(如類別原型之 getter)不存入。
 - 存入後之內容與庫內相同者不寫入而回 `nModified: 0`，含 `Date`、`NaN`、`Map`、`Buffer` 等經 JSON 存入後會改變之值者亦同。
-- `option.autoInsert` 僅嚴格之 `false` 才不插入；未給或給了而不是布林者(`null`、`0`、`''` 等)取預設 `true`。
+- `option.autoInsert` 僅嚴格之 `false` 才不插入；未給或給了而不是布林者(`null`、`0`、`''` 等)取預設 `true`；值不可讀者整批 reject。
 
 ### 讀回之型別與所給者不同之值 (Values that read back as another type)
 
@@ -224,6 +252,14 @@ let wf = WOrmLowdb({
 
 原本被接受或被靜默放行之條件，現改為 reject，不設過渡期。
 
+- 變更(儲存位置之設定與事件，晚於 1.0.116，`w-orm-*` 系列一致，不提供相容選項；現行規則見上文〈儲存位置之設定〉)：
+  1. `opt.url`、`opt.db`、`opt.cl` 給了而不是有內容之字串者(數字、`URL` 物件、空字串，例如設成空字串之環境變數)：原本忽略而用預設，資料寫進 `./db.json`而沒有任何提示；現建構時 throw `invalid opt.<名>: must be a non-empty string`。改法為給字串，或不給而用預設。先前以無效之值寫入者，資料在預設位置。
+  2. `opt` 給了而不是物件者，如 `WOrmLowdb('./db.json')`：原本全部用預設；現建構時 throw `invalid opt: must be an object`。類別實例與無原型物件照收。
+  3. `save` 之 `option.autoInsert` 之值不可讀者(已撤銷之 `Proxy` 等)：原本視同未給；現整批 reject(`invalid option.autoInsert: must be a readable value`)，`error` 事件恰一次。
+  4. `change` 事件之第三個引數 `res` 改為複本：原本與回傳值為同一物件，監聽者改寫會改到呼叫端取得之回傳值；現不影響。以監聽者改寫回傳值者須改在呼叫端處理。
+  5. 呼叫 `insert`、`insertBulk`、`save`、`del` 後、完成前改動所給之列或選項者(例如重複使用同一個物件或 `Buffer`)：原本於輪到該次操作時才讀取，呼叫之下一行所做之改動會存入，使用 `dist` 時 `Buffer` 於其後之改動亦會存入；現一律以呼叫當下之內容為準，見上文〈輸入之複製時點〉。先呼叫再補欄位之程式，須改為補完才呼叫。
+  6. `opt.url` 之任一段以點結尾者(`k.json.`、`a./b.json`)：原本照收；現建構時 throw `invalid opt.url: must not end with a dot`。改法為將檔案改名(Windows 之檔案總管改不了此種名稱，可用 Node 之 `fs.renameSync`)，並改 `opt.url`。
+  7. `opt.db`、`opt.cl` 含冒號者：原本照收，不同之組合可能共用同一組列；現建構時 throw `invalid opt.<名>: must not contain a colon`。改法為改用不含冒號之名稱；既有資料在檔案內以 `<db>:<cl>` 為鍵，將該鍵改為新名稱即可讀到。
 - 變更(`save` 更新既有之列，晚於 1.0.115，不提供相容選項；現行規則見上文〈`save` 之更新與比對〉)：
   1. **有給之欄以新值整個取代，不再往內合併**，`w-orm-*` 系列一致。受影響之寫法：以 `save` 只給物件欄之部分鍵，如 `save({ id, conf: { size: 14 } })`。原本 `conf` 之其餘鍵保留；現 `conf` 只剩 `size`，且不報錯。改法為先讀出再整欄寫回：`let u = (await w.select({ id }))[0]; await w.save({ id, conf: { ...u.conf, size: 14 } })`。
   2. 陣列欄同：庫內為 `['a', 'b', 'c']` 而 `save({ id, tags: ['a'] })` 或 `tags: []` 者，原本依索引合併，不寫入而回 `nModified: 0`；現整個取代而回 `nModified: 1`。
@@ -270,7 +306,7 @@ npm i w-orm-lowdb
 
 ## 用法
 
-以下於本機建立 `./db-demo.json`,免任何前置服務。實例之方法為 `select(find)`、`selectByPk(pk)`、`insert(data, option)`、`insertBulk(data)`、`save(data, option)`、`del(data)`、`delAll(find)`,並發出 `change`、`error` 事件。
+以下於本機建立 `./db-demo.json`,免任何前置服務。`url`、`db`、`cl` 未給時用預設 `./db.json`、`worm`、`test`;給了而不是有內容之字串者,建構時拋錯。實例之方法為 `select(find)`、`selectByPk(pk)`、`insert(data, option)`、`insertBulk(data)`、`save(data, option)`、`del(data)`、`delAll(find)`,並發出 `change`、`error` 事件。
 
 ```js
 import WOrm from 'w-orm-lowdb'

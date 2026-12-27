@@ -6,7 +6,7 @@ import isSameJson from '../src/isSameJson.mjs'
 
 
 //rulebook R-MERGETYPE-01: save更新既有之列, 有給之欄以新值整個取代而不往內合併, 未給之欄保留庫內之值
-//rulebook R-AUTOINS-01: option.autoInsert僅嚴格等於false者不插入, 其餘一律視同true
+//rulebook R-AUTOINS-01: option.autoInsert僅嚴格等於false者不插入, 其餘可讀之值一律視同true(不可讀者整批拒絕, 見unit-readable-align)
 //rulebook R-SAMEJSON-01: 內容相同以存入JSON後之內容比對, 含Date、NaN、Map等欄者同值再存不計為變更
 //  每案使用全新資料庫檔, 寫入結果一律直讀資料庫檔驗證
 

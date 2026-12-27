@@ -153,11 +153,10 @@ describe('readable-align (A1-A6)', function() {
                 chkThrow(() => WOrm(b.mk()), FIXED('opt'))
             })
         }
-        //對照: 讀其成員並不拋錯者(ownKeys陷阱拋錯、Symbol.toStringTag拋錯、非物件)行為不變, 照常建構並使用其url
+        //對照: 讀其成員並不拋錯者(ownKeys陷阱拋錯、Symbol.toStringTag拋錯、未給之null)行為不變, 照常建構並使用其url
         let controls = [
             { key: 'Proxy whose ownKeys throws', mk: (f) => ownKeysThrow({ url: f }) },
             { key: 'object whose Symbol.toStringTag getter throws', mk: (f) => Object.assign(tagThrow(), { url: f }) },
-            { key: 'number', mk: () => 5 },
             { key: 'null', mk: () => null },
         ]
         for (let c of controls) {
@@ -166,6 +165,10 @@ describe('readable-align (A1-A6)', function() {
                 assert.doesNotThrow(() => WOrm(c.mk(f)))
             })
         }
+        //可讀而不是物件者亦拒絕, 訊息不同(帳本R-STOREOPT-01, 全集見unit-storeopt)
+        it('control (readable, not an object): opt = number throws invalid opt: must be an object', function() {
+            chkThrow(() => WOrm(5), 'invalid opt: must be an object')
+        })
     })
 
     //A1: 方法之option容器(insert讀option先於data之判定; save先判定並複製data再讀option, 無數據者亦讀option, 帳本R-EMPTYOPT-01)
@@ -249,6 +252,19 @@ describe('readable-align (A1-A6)', function() {
             chkReject(out, 'save', FIXED('option.autoInsert'))
             assert.strict.equal(bytes(t.file), before)
         })
+        //值本身不可讀: 整批拒絕(帳本R-AUTOINS-01), 無數據者亦同(帳本R-EMPTYOPT-01)
+        for (let [nm, mkv] of [['a revoked Proxy', revoked], ['an object whose toStringTag read throws', tagThrow]]) {
+            for (let [nd, data] of [['rows', [{ id: 'n1' }, { id: 'seed1', a: 2 }]], ['an empty batch', []]]) {
+                it(`save: option.autoInsert is ${nm}, ${nd}: invalid option.autoInsert, error once (data null), database unchanged`, async function() {
+                    let t = mk()
+                    await seed(t)
+                    let before = bytes(t.file)
+                    let out = await t.ob.run(() => t.wo.save(data, { autoInsert: mkv() }))
+                    chkReject(out, 'save', FIXED('option.autoInsert'))
+                    assert.strict.equal(bytes(t.file), before)
+                })
+            }
+        }
         it('insert/save: option whose get trap throws for string keys only: the member name is reported', async function() {
             let t = mk()
             let out1 = await t.ob.run(() => t.wo.insert([{ id: 'n1' }], getTrapStr()))

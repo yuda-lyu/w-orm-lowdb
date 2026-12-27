@@ -74,6 +74,7 @@ import cloneRows from './cloneRows.mjs'
 import hasRows from './hasRows.mjs'
 import dropUndefined from './dropUndefined.mjs'
 import isSameJson from './isSameJson.mjs'
+import { chkOpt, getLoc } from './chkStoreOpt.mjs'
 
 
 //kpGqueue, 以資料庫檔案路徑為鍵之全域序列化佇列, 詳見下方serialize說明
@@ -148,13 +149,19 @@ let cloneInput = (data) => {
 }
 
 
+//chkKeyPart, 檢核組成儲存鍵&lt;db>:&lt;cl>之名稱, 回傳null(合格)或固定原因字串: 名稱本身含冒號者, 不同之組合可得同一鍵(帳本R-STOREOPT-01)
+let chkKeyPart = (v) => {
+    return v.includes(':') ? 'must not contain a colon' : null
+}
+
+
 //assertReadable, 呼叫端給的值之可讀性檢核(單一來源, 帳本R-WRITE-ERR-01規則7): 以wsemi之chkReadable分辨「不可讀」與「可讀而型別不符」, 不可讀者拋出固定詞彙之錯誤
 //invalid &lt;名稱>: must be a readable value(不含值與原例外文字), 由站點所在之try(寫入入口與selectByPk)或建構函式之同步throw走原失敗通道;
 //why: wsemi之判斷函數(isestr、isbol、iseobj、isearr、haskey等)對讀取即拋錯之值(拋錯之Symbol.toStringTag、已撤銷之Proxy、陷阱拋錯之Proxy、元素getter拋錯之陣列)一律回false而不拋錯(1.9.69起),
 //本套件原借判斷函數之拋錯, 使此類輸入走「error事件恰一次後reject、資料庫不變」: 判斷函數不再拋錯後, 此類值被當成「輸入無效」而早退(回n為0、不發事件)或被當成選項預設值, 防線失效,
 //故凡判定呼叫端給的值之站點, 於判斷函數回false(無效或不可讀, 二者判斷函數不分)時, 以本函數明確區分: 不可讀者拋出, 可讀而型別不符者(數字、字串等)不拋, 仍依判斷函數判為無效, 行為不變;
 //判斷函數回true(有效)時不檢核(其已讀成功, 其後之cloneDeep等照常讀取, 讀取次序與次數同修前, 有效資料之路徑零額外成本), 且檢核於判斷函數之後, 故不致把「第2次讀取才拋錯」之值由原通道改判為早退
-//opt為chkReadable之選項: 純量站點(opt.url/db/cl、opt.useCache/autoGenPk、option.returnList、pk、錯誤之message)不給, 只讀型別標籤; 資料站點見assertReadableData
+//opt為chkReadable之選項: 純量站點(opt.useCache/autoGenPk、option.returnList、option.autoInsert、pk、錯誤之message)不給, 只讀型別標籤; 資料站點見assertReadableData
 let assertReadable = (v, name, opt) => {
     if (chkReadable(v, opt) !== '') {
         throw mkReadErr(name)
@@ -188,6 +195,56 @@ let assertReadableData = (v) => {
 }
 
 
+//copyIn, 判定並複製呼叫端給的data, 供四個寫入入口共用: 有列者回傳複本(cloneInput), 無數據者回傳null, 不可讀者拋固定詞彙;
+//判定為無列時才以assertReadableData分辨「不可讀」與「輸入無效」(帳本R-WRITE-ERR-01規則7), 判定為有列者不檢核(不增加讀取)
+let copyIn = (data) => {
+    if (!hasRows(data)) {
+        assertReadableData(data)
+        return null
+    }
+    return cloneInput(data)
+}
+
+
+//takeIn, 於呼叫當下同步執行fn以讀取選項並複製資料(統一規格T12, 帳本R-ORMSTR-01規則1), 其後之檢核與寫入皆只用所得, 呼叫返回後改動輸入者不影響本次操作;
+//回傳取用函數, 由各Core於try內呼叫: fn拋錯者此時才重拋, 仍輪到時才以既有通道回報(error事件恰一次後reject), 與先前各次操作之事件先後不變
+let takeIn = (fn) => {
+    try {
+        let r = fn()
+        return () => r
+    }
+    catch (err) {
+        return () => {
+            throw err
+        }
+    }
+}
+
+
+//insertIn、saveIn、rowsIn, 各寫入入口之讀取, 讀取次序為insert先選項後資料、save先資料後選項; 於入口函數之外為之, 令排隊中之操作不持有呼叫端之原物件
+//option容器不可讀或成員為拋錯之存取器者經getOptVal轉固定詞彙(invalid option: / invalid option.&lt;鍵>: must be a readable value); 值不可讀者亦拋出, 不被isbol判為預設值(帳本R-WRITE-ERR-01規則7)
+let insertIn = (data, option) => takeIn(() => {
+    let returnList = getOptVal(option, 'returnList', 'option')
+    if (!isbol(returnList)) {
+        assertReadable(returnList, 'option.returnList')
+        returnList = false
+    }
+    return { returnList, data: copyIn(data) }
+})
+let saveIn = (data, option) => takeIn(() => {
+    data = copyIn(data)
+
+    //autoInsert, 僅嚴格等於false者不插入, 其餘(未給、true與可讀之非布林值)一律用預設(帳本R-AUTOINS-01)
+    let autoInsert = getOptVal(option, 'autoInsert', 'option')
+    if (!isbol(autoInsert)) {
+        assertReadable(autoInsert, 'option.autoInsert')
+        autoInsert = true
+    }
+    return { data, autoInsert }
+})
+let rowsIn = (data) => takeIn(() => copyIn(data))
+
+
 /**
  * 操作資料庫(lowdb)
  *
@@ -198,7 +255,7 @@ let assertReadableData = (v) => {
  * change事件，參數為(mode, data, res)，於資料實際異動成功後發出：
  * mode為操作別字串，可為'insert'、'insertBulk'、'save'、'del'、'delAll'；save內若逐筆走自動插入則該筆另發出mode為'insert'之事件。
  * data為本次操作之輸入數據，delAll固定為null。
- * res為本次操作之回傳結果。
+ * res為本次操作之回傳結果之複本，改寫之不影響回傳值。
  * 逐筆函數以整批為單位發出一次而不逐筆發出，select與selectByPk不發出本事件。
  *
  * error事件，參數為(mode, data, err)，於操作發生錯誤時發出：
@@ -216,6 +273,12 @@ let assertReadableData = (v) => {
  * 故僅單一行程內併發成立，跨行程併發不成立，詳見README之併發保證宣告。
  * 註: 數據以JSON存檔，Date存入後為ISO字串；insert、insertBulk與save寫入之Date年份須介於0000-9999，範圍外(如new Date(8.64e15))整批reject，詳見各函數與README。
  *
+ * 決定儲存位置之設定(w-orm系列規則): opt.url、opt.db、opt.cl給了而不是有內容之字串(數字、布林、物件、空字串等)者，建構時同步throw，訊息為invalid opt.&lt;名>: must be a non-empty string；
+ * opt本身給了而不是物件(字串、數字、函數、陣列、Map等)者為invalid opt: must be an object。皆先於建立任何檔案與資料夾，訊息不含輸入值，不改用預設(否則資料寫進沒有人指定之位置而沒有提示)。
+ * undefined與null為未給，取預設；只有空白之字串照收；類別實例、無原型物件等照收，繼承而來之鍵亦讀取。
+ * opt.url之任一段(以/與\分段)以點結尾者(如'k.json.'、'a./b.json')為invalid opt.url: must not end with a dot，段落為.或..者照收：檔案總管等Windows程式去除結尾之點而開到另一個檔，全平台一律拒絕。
+ * opt.db、opt.cl含冒號者為invalid opt.&lt;名>: must not contain a colon：檔案內以&lt;db>:&lt;cl>為鍵，db為'a:b'、cl為'c'與db為'a'、cl為'b:c'將共用同一組列。
+ *
  * 主鍵(id)之未帶與給了(w-orm系列規則): 只有id為undefined、null、空字串(含鍵不存在)視為未帶，autoGenPk為true時自動產生，為false時整批reject(can not &lt;入口> by data[k] without valid id when autoGenPk is false)；
  * 其餘一律視為給了，給了而非字串者(數字、布林、物件、陣列、String包裝物件、Symbol、BigInt等)一律拒絕而不補值、不替換為新主鍵(主鍵為資料之身分，換成新值寫入事後無從對應)，不隨autoGenPk改變，
  * 訊息為固定詞彙invalid id: not a string at [data[k].id]而不回顯值，失敗通道依各入口既有者: insert與insertBulk整批reject，save與del該筆ok為0並附err，selectByPk回null；
@@ -230,10 +293,13 @@ let assertReadableData = (v) => {
  * 4. save同批內id相同者依輸入次序套用，以最後一筆為準；
  * 5. save更新既有之列時，有給之欄以新值整個取代，不分純量、陣列、物件，不往內合併；只要改物件欄之部分鍵者，先讀出再整欄寫回；存入後之內容與庫內相同者不寫入，nModified為0。
  *
+ * 輸入之複製時點(w-orm系列規則，帳本R-ORMSTR-01規則1)：insert、insertBulk、save、del之data與option，以及select、delAll之find，皆於呼叫當下(回傳Promise之前)讀取並複製，
+ * 呼叫返回後改動所給之物件(含Buffer之內容)不影響該次操作，排隊中之每次呼叫各持有一份複本；資料與選項不可讀者之拒絕仍於輪到時回報，條件不合者則於呼叫當下即拒絕。資料內之Error、URL與帶自訂型別標籤(Symbol.toStringTag)之物件不複製而沿用原物件，其內容於呼叫後改動者仍會寫入。
+ *
  * 呼叫端給的值不可讀(讀取即拋錯，如拋錯之Symbol.toStringTag、已撤銷之Proxy、陷阱拋錯之Proxy、元素getter拋錯之陣列)者，於wsemi之判斷函數判為無效之分支以wsemi之chkReadable分辨，走原失敗通道並以固定詞彙拒絕，不被判為輸入無效而早退或當成選項預設值：
- * 寫入入口(insert、insertBulk、save、del)之data與insert之option.returnList、selectByPk之pk為整批reject(error事件恰一次後reject，資料庫不變)，建構函式之opt.url、opt.db、opt.cl、opt.useCache、opt.autoGenPk為同步throw，
- * 訊息為invalid data: must be a readable value、invalid option.returnList: must be a readable value、invalid pk: must be a readable value、invalid opt.&lt;名>: must be a readable value(不含拋出者之原訊息與值)；
- * 可讀而型別不符者(數字、字串等)行為不變(輸入無效之早退、選項用預設、selectByPk回null)；
+ * 寫入入口(insert、insertBulk、save、del)之data、insert之option.returnList、save之option.autoInsert與selectByPk之pk為整批reject(error事件恰一次後reject，資料庫不變)，建構函式之opt.url、opt.db、opt.cl、opt.useCache、opt.autoGenPk為同步throw，
+ * 訊息為invalid data: must be a readable value、invalid option.returnList: must be a readable value、invalid option.autoInsert: must be a readable value、invalid pk: must be a readable value、invalid opt.&lt;名>: must be a readable value(不含拋出者之原訊息與值)；
+ * 可讀而型別不符者(數字、字串等)行為不變(輸入無效之早退、選項用預設、selectByPk回null)，惟opt本身與opt.url、opt.db、opt.cl則拒絕，見上述決定儲存位置之設定；
  * 選項容器本身不可讀(opt或option為已撤銷之Proxy、get陷阱拋錯等，讀其成員即拋錯)者為invalid option: must be a readable value(建構為invalid opt: …)，容器可讀而成員為拋錯之存取器者為invalid &lt;容器>.&lt;鍵>: must be a readable value
  * (opt.&lt;鍵>、option.returnList、option.autoInsert)，資料內巢狀之不可讀值(複製資料時拋錯者: id值、列之成員、陣列其後之元素、欄位值為已撤銷之Proxy或拋錯之存取器等，複製處不分辨拋出之原因)為invalid data: must be a readable value，皆走原失敗通道，不轉出拋出者之原訊息；
  *
@@ -258,10 +324,10 @@ let assertReadableData = (v) => {
  * 5. 選項型別錯誤者忽略並用預設，與useCache、autoGenPk一致；各操作之resolve/reject成敗與事件payload及時機皆不受診斷輸出影響，funLog拋錯或回傳reject之promise亦不影響操作。
  *
  * @class
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.url='./db.json'] 輸入資料庫位置字串，預設'./db.json'；含孤立代理字元者建構時throw
- * @param {String} [opt.db='worm'] 輸入使用資料庫名稱字串，預設'worm'；含孤立代理字元者建構時throw
- * @param {String} [opt.cl='test'] 輸入使用資料表名稱字串，預設'test'；含孤立代理字元者建構時throw
+ * @param {Object} [opt={}] 輸入設定物件，預設{}；給了而不是物件者建構時throw
+ * @param {String} [opt.url='./db.json'] 輸入資料庫位置字串，預設'./db.json'；給了而不是有內容之字串，含孤立代理字元，或任一段以點結尾者，建構時throw，不改用預設
+ * @param {String} [opt.db='worm'] 輸入使用資料庫名稱字串，預設'worm'；給了而不是有內容之字串，含孤立代理字元，或含冒號者，建構時throw
+ * @param {String} [opt.cl='test'] 輸入使用資料表名稱字串，預設'test'；給了而不是有內容之字串，含孤立代理字元，或含冒號者，建構時throw
  * @param {Boolean} [opt.useCache=false] 輸入是否使用select快取，適用於單程序操作，預設false
  * @param {Boolean} [opt.autoGenPk=true] 輸入insert、insertBulk與save於數據未帶主鍵(本套件為id欄位，id為undefined、null、空字串、無此鍵，或id非自有可列舉之屬性〔繼承、自有不可列舉〕)時是否自動產生主鍵值，預設true；給false代表主鍵改由呼叫端自備，套件不產生亦不檢查其唯一性，未帶主鍵者將reject；給了而非字串之主鍵不論此選項一律拒絕而不替換
  * @param {Boolean} [opt.logDetail=false] 輸入診斷輸出是否改為含資料值與錯誤原文之完整細節(console.log(標籤, 細節)，僅供除錯)，須為true才生效，其餘值忽略，預設false；資料庫檔案位置仍以***遮罩
@@ -273,50 +339,22 @@ function WOrmLowdb(opt = {}) {
     //_cache
     let _cache = null
 
-    //chkOptStr, 儲存位址名稱(opt.url、opt.db、opt.cl)之良構檢核, 孤立代理字元者於建構時同步throw, 先於建立任何檔案或讀寫:
-    //url為檔案路徑, 經檔案系統UTF-8化後孤立代理被改寫為U+FFFD而落到他檔; db與cl雖為JSON內之鍵可保真, 全系列仍一律拒收(同一應用更換後端時行為一致);
-    //名稱不檢NUL(opt.nul為false), 訊息不回顯值
-    let chkOptStr = (name, v) => {
-        let r = chkOrmStr(v, { nul: false })
-        if (r !== null) {
-            throw new Error(`invalid opt.${name}: ${r}`)
-        }
-    }
-
     //選項值為呼叫端給的值: 判斷函數回false時先經assertReadable, 不可讀者(拋錯之Symbol.toStringTag、已撤銷之Proxy等)建構時同步throw固定詞彙之錯誤invalid opt.&lt;名>: must be a readable value,
-    //不被判斷函數吞成預設值(帳本R-WRITE-ERR-01規則7); 可讀而型別不符者仍忽略並用預設;
+    //不被判斷函數吞成預設值(帳本R-WRITE-ERR-01規則7); 可讀而型別不符者, useCache與autoGenPk仍忽略並用預設, opt本身與url、db、cl則拒絕(chkOpt、getLoc, 帳本R-STOREOPT-01);
     //成員之讀取經getOptVal(帳本R-WRITE-ERR-01規則8): opt容器本身不可讀者建構時同步throw invalid opt: must be a readable value,
     //成員為拋錯之存取器者throw invalid opt.&lt;名>: must be a readable value, 皆不轉出拋出者之原訊息
 
-    //url
-    let url = getOptVal(opt, 'url', 'opt')
-    if (!isestr(url)) {
-        assertReadable(url, 'opt.url')
-        url = './db.json'
-    }
-    else {
-        chkOptStr('url', url)
-    }
+    //chkOpt, 先於讀取任何鍵
+    chkOpt(opt)
 
-    //db
-    let db = getOptVal(opt, 'db', 'opt')
-    if (!isestr(db)) {
-        assertReadable(db, 'opt.db')
-        db = 'worm'
-    }
-    else {
-        chkOptStr('db', db)
-    }
+    //url
+    let url = getLoc('url', getOptVal(opt, 'url', 'opt'), './db.json')
+
+    //db, 雖為JSON內之鍵而可保真, 孤立代理字元仍一律拒收(同一應用更換後端時行為一致), cl亦同
+    let db = getLoc('db', getOptVal(opt, 'db', 'opt'), 'worm', chkKeyPart)
 
     //cl
-    let cl = getOptVal(opt, 'cl', 'opt')
-    if (!isestr(cl)) {
-        assertReadable(cl, 'opt.cl')
-        cl = 'test'
-    }
-    else {
-        chkOptStr('cl', cl)
-    }
+    let cl = getLoc('cl', getOptVal(opt, 'cl', 'opt'), 'test', chkKeyPart)
 
     //useCache
     let useCache = getOptVal(opt, 'useCache', 'opt')
@@ -554,9 +592,12 @@ function WOrmLowdb(opt = {}) {
 
     //emitChange, 資料實際異動成功後發出, 事件僅為附加通知不承擔回傳義務
     //一律包try/catch, 令訂閱函數自身拋錯不影響本次操作之結果; 拋出之值經diag輸出(預設只列操作別與錯誤類別/代碼, 原文為細節), 輸出至stdout(level預設log)
+    //有訂閱者時傳入res之複本: res即回傳予呼叫端之物件, 訂閱者若改寫之將改變回傳結果(統一規格T10.1第4條)
     let emitChange = (mode, data, res) => {
         try {
-            ee.emit('change', mode, data, res)
+            if (ee.listenerCount('change') > 0) {
+                ee.emit('change', mode, data, cloneDeep(res))
+            }
         }
         catch (err) {
             diag('change handler threw', { mode, ...diag.brief(err) }, () => err)
@@ -929,26 +970,21 @@ function WOrmLowdb(opt = {}) {
      * @param {Boolean} [option.returnList=false] 輸入是否改回傳逐筆結果布林值，預設false；非布林值忽略並用預設，讀取即拋錯者整批reject(invalid option.returnList: must be a readable value)。給true時回傳與輸入等長保序之陣列，各筆為{n,nInserted,ok}，nInserted為1即該筆為新增；聚合計數只回答有幾筆是新的，逐筆結果方能回答是哪幾筆，供下游僅對新資料執行昂貴動作。回傳形式由呼叫點靜態決定，共用之結果處理程式碼不可跨不同取值之呼叫點混用
      * @returns {Promise} 回傳Promise，resolve依returnList回傳插入結果：預設回傳聚合物件{n,nInserted,ok}，n為輸入筆數、nInserted為實際插入筆數；returnList為true時回傳逐筆陣列，各筆n恆為1(主鍵命中或經插入)、ok恆為1(insert之錯誤皆屬整批性而reject，不進逐筆)；reject回傳錯誤訊息
      */
-    async function insertCore(data, option = {}) {
+    async function insertCore(getIn) {
         let isErr = false
+        let data = null
 
         //res
         let res = null
         try {
 
-            //returnList, 讀取呼叫端傳入之option、判定data與cloneDeep皆可能因輸入而拋錯, 故一律置於try內(帳本R-WRITE-ERR-01);
-            //option容器不可讀或returnList為拋錯之存取器者經getOptVal轉固定詞彙(invalid option: / invalid option.returnList: must be a readable value)
-            let returnList = getOptVal(option, 'returnList', 'option')
-            if (!isbol(returnList)) {
-                //帳本R-WRITE-ERR-01規則7: option.returnList不可讀者拋出invalid option.returnList: must be a readable value, 不被isbol判為預設值
-                assertReadable(returnList, 'option.returnList')
-                returnList = false
-            }
+            //getIn, 取呼叫當下所讀得者(insertIn), 讀取時拋錯者於此重拋, 走同一錯誤路徑(error事件恰一次後reject, data引數為null, 帳本R-WRITE-ERR-01)
+            let r = getIn()
+            let returnList = r.returnList
+            data = r.data
 
-            //check, 輸入無效者直接回傳, 不經catch之後之收尾且不發事件;
-            //data為呼叫端給的值: 判斷函數回false時以assertReadableData區分, 不可讀者拋出invalid data: must be a readable value而走catch(error事件恰一次後reject), 不被判為無效而早退(帳本R-WRITE-ERR-01規則7)
-            if (!hasRows(data)) {
-                assertReadableData(data)
+            //check, 無數據者直接回傳, 不經catch之後之收尾且不發事件
+            if (data === null) {
                 if (returnList) {
                     //輸入無效, 對齊save與del之空陣列規定
                     return []
@@ -959,10 +995,6 @@ function WOrmLowdb(opt = {}) {
                     ok: 1,
                 }
             }
-
-            //cloneInput(cloneDeep), 與外部數據脫勾, 其拋錯者(巢狀不可讀值、原型為null之Date等)一律轉固定詞彙invalid data: must be a readable value,
-            //走同一錯誤路徑(error事件恰一次後reject, data引數為null, 帳本R-WRITE-ERR-01規則8)
-            data = cloneInput(data)
 
             //check
             if (!isarr(data)) {
@@ -1062,7 +1094,11 @@ function WOrmLowdb(opt = {}) {
         return res
     }
     async function insert(data, option = {}) {
-        return serialize(() => insertCore(data, option))
+
+        //getIn, 於呼叫當下讀取輸入, 不等佇列輪到
+        let getIn = insertIn(data, option)
+
+        return serialize(() => insertCore(getIn))
     }
 
     /**
@@ -1077,27 +1113,25 @@ function WOrmLowdb(opt = {}) {
      * @param {Object|Array} data 輸入數據物件或陣列；id給了而非字串者整批reject(invalid id: not a string at [data[k].id])而不替換為新主鍵，id為繼承或自有不可列舉者視為未帶(只認自有可列舉之屬性)，讀取即拋錯者整批reject(invalid data: must be a readable value)
      * @returns {Promise} 回傳Promise，resolve回傳插入結果物件{n,nInserted,ok}，n為輸入筆數、nInserted成功時恆等於n，任一筆主鍵已存在則reject回傳錯誤訊息
      */
-    async function insertBulkCore(data) {
+    async function insertBulkCore(getIn) {
         let isErr = false
+        let data = null
 
         //res
         let res = null
         try {
 
-            //check, 判定data與cloneDeep皆可能因輸入而拋錯, 故一律置於try內(帳本R-WRITE-ERR-01); 輸入無效者直接回傳, 不經catch之後之收尾且不發事件;
-            //data為呼叫端給的值: 判斷函數回false時以assertReadableData區分, 不可讀者拋出invalid data: must be a readable value而走catch(error事件恰一次後reject), 不被判為無效而早退(帳本R-WRITE-ERR-01規則7)
-            if (!hasRows(data)) {
-                assertReadableData(data)
+            //getIn, 取呼叫當下所讀得者(rowsIn), 讀取時拋錯者於此重拋, 走同一錯誤路徑(同insert)
+            data = getIn()
+
+            //check, 無數據者直接回傳, 不經catch之後之收尾且不發事件
+            if (data === null) {
                 return {
                     n: 0,
                     nInserted: 0,
                     ok: 1,
                 }
             }
-
-            //cloneInput(cloneDeep), 與外部數據脫勾, 其拋錯者(巢狀不可讀值、原型為null之Date等)一律轉固定詞彙invalid data: must be a readable value,
-            //走同一錯誤路徑(error事件恰一次後reject, data引數為null, 帳本R-WRITE-ERR-01規則8)
-            data = cloneInput(data)
 
             //check
             if (!isarr(data)) {
@@ -1175,7 +1209,11 @@ function WOrmLowdb(opt = {}) {
         return res
     }
     async function insertBulk(data) {
-        return serialize(() => insertBulkCore(data))
+
+        //getIn, 於呼叫當下讀取輸入, 不等佇列輪到
+        let getIn = rowsIn(data)
+
+        return serialize(() => insertBulkCore(getIn))
     }
 
     /**
@@ -1186,36 +1224,25 @@ function WOrmLowdb(opt = {}) {
      *
      * @memberOf WOrmLowdb
      * @param {Object|Array} data 輸入數據物件或陣列；id給了而非字串者該筆ok為0並附err(invalid id: not a string at [data[k].id])而不替換為新主鍵，id為繼承或自有不可列舉者視為未帶(只認自有可列舉之屬性；autoGenPk為true時補新主鍵，為false時整批reject)，讀取即拋錯者整批reject(invalid data: must be a readable value)
-     * @param {Object} [option={}] 輸入設定物件，預設為{}；容器本身不可讀者(如已撤銷之Proxy)整批reject(invalid option: must be a readable value)，成員為拋錯之存取器者整批reject(invalid option.&lt;鍵>: must be a readable value)
-     * @param {boolean} [option.autoInsert=true] 輸入是否於儲存時發現原本無數據，則自動改以插入處理，預設為true；僅嚴格給false才不插入，其餘值(含null、0、''、'false')一律視同true
+     * @param {Object} [option={}] 輸入設定物件，預設為{}；容器本身不可讀者(如已撤銷之Proxy)整批reject(invalid option: must be a readable value)，成員為拋錯之存取器或不可讀之值者整批reject(invalid option.&lt;鍵>: must be a readable value)
+     * @param {boolean} [option.autoInsert=true] 輸入是否於儲存時發現原本無數據，則自動改以插入處理，預設為true；僅嚴格給false才不插入，其餘可讀之值(含null、0、''、'false')一律視同true，值本身不可讀者整批reject(invalid option.autoInsert: must be a readable value)
      * @returns {Promise} 回傳Promise，resolve回傳與輸入等長之儲存結果陣列，各筆為{n,nInserted,nModified,ok}，n為主鍵命中筆數，單筆失敗者ok為0並附err，reject回傳錯誤訊息
      */
-    async function saveCore(data, option = {}) {
+    async function saveCore(getIn) {
         let isErr = false
+        let data = null
 
         //res
         let res = null
         try {
 
-            //check, 判定data、cloneDeep與讀取呼叫端傳入之option皆可能因輸入而拋錯, 故一律置於try內(帳本R-WRITE-ERR-01);
-            //data為呼叫端給的值: 判斷函數回false時以assertReadableData區分, 不可讀者拋出invalid data: must be a readable value而走catch(error事件恰一次後reject), 不被判為無效而早退(帳本R-WRITE-ERR-01規則7)
-            let bRows = hasRows(data)
-            if (!bRows) {
-                assertReadableData(data)
-            }
-            else {
-                //cloneInput(cloneDeep), 與外部數據脫勾, 其拋錯者(巢狀不可讀值、原型為null之Date等)一律轉固定詞彙invalid data: must be a readable value,
-                //走同一錯誤路徑(error事件恰一次後reject, data引數為null, 帳本R-WRITE-ERR-01規則8)
-                data = cloneInput(data)
-            }
+            //getIn, 取呼叫當下所讀得者(saveIn), 讀取時拋錯者於此重拋, 走同一錯誤路徑(同insert)
+            let r = getIn()
+            let autoInsert = r.autoInsert
+            data = r.data
 
-            //autoInsert, 讀取順序同修前(先複製data再讀option); option容器不可讀或autoInsert為拋錯之存取器者經getOptVal轉固定詞彙
-            //(invalid option: / invalid option.autoInsert: must be a readable value), 走同一錯誤路徑(帳本R-WRITE-ERR-01規則8)
-            //僅嚴格等於false者不插入, 其餘(未給、true與非布林值)一律用預設(帳本R-AUTOINS-01)
-            let autoInsert = getOptVal(option, 'autoInsert', 'option') !== false
-
-            //check, 無數據者於選項檢核之後才回傳(帳本R-EMPTYOPT-01), 不經catch之後之收尾且不發事件
-            if (!bRows) {
+            //check, 無數據者於選項檢核(saveIn)之後才回傳(帳本R-EMPTYOPT-01), 不經catch之後之收尾且不發事件
+            if (data === null) {
                 return []
             }
 
@@ -1410,7 +1437,11 @@ function WOrmLowdb(opt = {}) {
         return res
     }
     async function save(data, option = {}) {
-        return serialize(() => saveCore(data, option))
+
+        //getIn, 於呼叫當下讀取輸入, 不等佇列輪到
+        let getIn = saveIn(data, option)
+
+        return serialize(() => saveCore(getIn))
     }
 
     /**
@@ -1420,23 +1451,21 @@ function WOrmLowdb(opt = {}) {
      * @param {Object|Array} data 輸入數據物件或陣列；id非字串(含未給、繼承或自有不可列舉者，只認自有可列舉之屬性)者該筆ok為0並附err，讀取即拋錯者整批reject(invalid data: must be a readable value)
      * @returns {Promise} 回傳Promise，resolve回傳與輸入等長之刪除結果陣列，各筆為{n,nDeleted,ok}，n為主鍵命中筆數，單筆失敗或未給有效id者ok為0並附err，reject回傳錯誤訊息
      */
-    async function delCore(data) {
+    async function delCore(getIn) {
         let isErr = false
+        let data = null
 
         //res
         let res = null
         try {
 
-            //check, 判定data與cloneDeep皆可能因輸入而拋錯, 故一律置於try內(帳本R-WRITE-ERR-01); 輸入無效者直接回傳, 不經catch之後之收尾且不發事件;
-            //data為呼叫端給的值: 判斷函數回false時以assertReadableData區分, 不可讀者拋出invalid data: must be a readable value而走catch(error事件恰一次後reject), 不被判為無效而早退(帳本R-WRITE-ERR-01規則7)
-            if (!hasRows(data)) {
-                assertReadableData(data)
+            //getIn, 取呼叫當下所讀得者(rowsIn), 讀取時拋錯者於此重拋, 走同一錯誤路徑(同insert)
+            data = getIn()
+
+            //check, 無數據者直接回傳, 不經catch之後之收尾且不發事件
+            if (data === null) {
                 return []
             }
-
-            //cloneInput(cloneDeep), 與外部數據脫勾, 其拋錯者(巢狀不可讀值、原型為null之Date等)一律轉固定詞彙invalid data: must be a readable value,
-            //走同一錯誤路徑(error事件恰一次後reject, data引數為null, 帳本R-WRITE-ERR-01規則8)
-            data = cloneInput(data)
 
             //check
             if (!isarr(data)) {
@@ -1580,7 +1609,11 @@ function WOrmLowdb(opt = {}) {
         return res
     }
     async function del(data) {
-        return serialize(() => delCore(data))
+
+        //getIn, 於呼叫當下讀取輸入, 不等佇列輪到
+        let getIn = rowsIn(data)
+
+        return serialize(() => delCore(getIn))
     }
 
     /**
@@ -1733,7 +1766,7 @@ export default WOrmLowdb
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 00:18:13 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 16:50:23 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

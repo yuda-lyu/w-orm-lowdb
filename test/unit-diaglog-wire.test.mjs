@@ -563,14 +563,13 @@ describe('diaglog-wire', function() {
             assert.strictEqual(count(code, /err: getErrMsg\(/g), 0)
         })
 
-        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰6處throw(chkDataDate、procPk、procWellFormed、insertBulk主鍵衝突、save逐筆之前置檢核與更新既有列之再檢核各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅3處(建構檢核、procFind之isoFind、select不可達之固定訊息)', function() {
+        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰6處throw(chkDataDate、procPk、procWellFormed、insertBulk主鍵衝突、save逐筆之前置檢核與更新既有列之再檢核各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅2處(procFind之isoFind、select不可達之固定訊息; 建構檢核在chkStoreOpt.mjs)', function() {
             let code = stripComments(fs.readFileSync(srcFile, 'utf8'))
             assert.strictEqual(count(code, /throw mkErr\(/g), 6)
             assert.strictEqual(count(code, /throw mkReadErr\(/g), 6)
             let news = code.split('\n').filter((line) => /new Error\(/.test(line)).map((v) => v.trim())
             let prefixes = [
                 'let err = new Error(msg)',
-                'throw new Error(`invalid opt.',
                 'throw new Error(`invalid find: Date year is out of range 0000-9999 at [',
                 'res = new Error(`can not select by find[',
             ]
@@ -578,6 +577,10 @@ describe('diaglog-wire', function() {
             prefixes.forEach((p, i) => {
                 assert.ok(news[i].startsWith(p), news[i])
             })
+            assert.deepStrictEqual(fs.readFileSync('./src/chkStoreOpt.mjs', 'utf8').match(/new Error\(.*$/gm), [
+                'new Error(`invalid ${name}: ${chkReadable(v) === \'\' ? want : \'must be a readable value\'}`)', // eslint-disable-line no-template-curly-in-string
+                'new Error(`invalid opt.${key}: ${r}`)', // eslint-disable-line no-template-curly-in-string
+            ])
         })
 
         it('[靜態] 站點外之錯誤出口: Promise.reject僅見res(整批站點之已處理值)與pf.err(procFind之固定詞彙), emitError僅見已處理值', function() {

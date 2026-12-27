@@ -400,7 +400,7 @@ describe('readable-probe', function() {
         })
     })
 
-    //建構函式之選項: opt.url、opt.db、opt.cl為isestr站點('str'), opt.useCache、opt.autoGenPk為isbol站點('bol'); 修前不可讀者建構時同步throw拋出者之原錯誤, 其餘維持預設
+    //建構函式之選項: opt.url、opt.db、opt.cl為isestr站點('str'), opt.useCache、opt.autoGenPk為isbol站點('bol'); 修前不可讀者建構時同步throw拋出者之原錯誤; 可讀而型別不符者, isestr站點拒絕(帳本R-STOREOPT-01), isbol站點維持預設
     describe('constructor options', function() {
         let opts = [
             { name: 'url', sites: 'str' },
@@ -418,18 +418,24 @@ describe('readable-probe', function() {
                         assert.throws(() => WOrm({ url: `${url}/ctor-${o.name}.json`, [o.name]: v }), (err) => err instanceof Error && err.message === FIXED(`opt.${o.name}`))
                     })
                 }
+                else if (o.sites === 'str') {
+                    it(`opt.${o.name} = ${kind.key} is not read by isestr, so throws as not a string`, function() {
+                        let v = kind.mk()
+                        assert.throws(() => WOrm({ url: `${url}/ctor-${o.name}.json`, [o.name]: v }), (err) => err instanceof Error && err.message === `invalid opt.${o.name}: must be a non-empty string`)
+                    })
+                }
                 else {
-                    it(`control: opt.${o.name} = ${kind.key} is not read by ${o.sites === 'str' ? 'isestr' : 'isbol'}, so constructs (unchanged)`, function() {
+                    it(`control: opt.${o.name} = ${kind.key} is not read by isbol, so constructs (unchanged)`, function() {
                         let v = kind.mk()
                         assert.doesNotThrow(() => WOrm({ url: `${url}/ctor-${o.name}.json`, [o.name]: v }))
                     })
                 }
             }
         }
-        it('control: readable wrong types are ignored and the defaults are used (unchanged)', async function() {
+        it('control: readable wrong types of useCache and autoGenPk are ignored and the defaults are used (unchanged)', async function() {
             let file = `${url}/ctor-wrongtype.json`
             w.fsDeleteFile(file)
-            let wo = WOrm({ url: file, db: 123, cl: {}, useCache: 'yes', autoGenPk: 0 })
+            let wo = WOrm({ url: file, useCache: 'yes', autoGenPk: 0 })
             let r = await wo.insert({ id: 'a1' })
             assert.deepStrictEqual(r, { n: 1, nInserted: 1, ok: 1 })
             assert.deepStrictEqual(await wo.select(), [{ id: 'a1' }])
