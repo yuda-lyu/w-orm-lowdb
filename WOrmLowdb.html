@@ -78,11 +78,11 @@
 <p>回傳物件為EventEmitter，除各操作函數外另發出change與error兩事件，供呼叫端於單一處集中觀察資料異動與失敗。
 事件僅為附加通知，其所送出之資訊皆另有正規管道(操作結果經resolve、整批性錯誤經reject、逐筆失敗經該筆之err欄位)，
 故不監聽亦能取得完整資訊，且監聽與否不改變任何操作之回傳值。</p>
-<p>change事件，參數為(mode, data, res)，於資料實際異動成功後發出：
+<p>change事件，參數為(mode, data, res)，於操作整批成功後發出(含0筆異動，如主鍵全數已存在、未命中、內容相同；實際筆數看res)：
 mode為操作別字串，可為'insert'、'insertBulk'、'save'、'del'、'delAll'；save內若逐筆走自動插入則該筆另發出mode為'insert'之事件。
 data為本次操作之輸入數據，delAll固定為null。
 res為本次操作之回傳結果之複本，改寫之不影響回傳值。
-逐筆函數以整批為單位發出一次而不逐筆發出，select與selectByPk不發出本事件。</p>
+逐筆函數以整批為單位發出一次而不逐筆發出，select與selectByPk不發出本事件；無數據(如[])而回空結果者亦不發出。</p>
 <p>error事件，參數為(mode, data, err)，於操作發生錯誤時發出：
 mode為操作別字串，可為'select'、'selectByPk'、'insert'、'insertBulk'、'save'、'del'、'delAll'。
 data為本次操作之輸入數據，無輸入數據者為null；入口階段(option之讀取、data之判定與複製)之拒絕，data一律為null(不把不可讀之值交給訂閱函數)。
@@ -90,8 +90,9 @@ err為錯誤訊息字串，內容與正規管道所送出者一致。
 整批性錯誤於reject之前發出；逐筆失敗於該筆結果定案後發出，每筆一次。
 insert、insertBulk、save與del因輸入本身導致之失敗(如選項或資料不可讀、原型為null之Date使複製拋錯、存取器拋錯)亦屬整批性錯誤，同樣於reject之前恰發出一次、不發出change事件、資料庫不變；
 入口階段之失敗(option容器或成員不可讀、data頂層或內部巢狀之值不可讀、無法複製)，err為固定詞彙invalid &lt;名稱&gt;: must be a readable value(不含拋出者之原訊息與值)，data為null；
-其後之失敗(如複製之後讀取原型上之存取器所拋出之外來值)，data為複製，err為拋出者之原訊息(呼叫端自行拋出之值或訊息原樣通過，無法轉為字串者以固定訊息unknown error取代)，本套件不另行回顯數據內容。
-註: 逐筆失敗時整批仍resolve，故收到本事件不表示該次呼叫失敗；正常結果(如查無數據、主鍵未命中、全數已存在)不發出本事件。</p>
+其後之失敗(如toJSON拋出之外來值)，data為複本，err為拋出者之原訊息(呼叫端自行拋出之值或訊息原樣通過，無法轉為字串者以固定訊息unknown error取代)，本套件不另行回顯數據內容。</p>
+<p>每個訂閱函數皆會被呼叫；訂閱函數同步拋錯，或其回傳之Promise被拒絕者，各輸出一則診斷(見下述診斷輸出)，不影響本次操作之結果，亦不影響其餘訂閱函數。</p>
+<p>註: 逐筆失敗時整批仍resolve，故收到本事件不表示該次呼叫失敗；正常結果(如查無數據、主鍵未命中、全數已存在)不發出本事件。</p>
 <p>註: 本套件之主鍵欄位固定為id，尚未支援指定其他欄位為主鍵。
 註: 本套件之寫入為[整檔讀出、記憶體修改、整檔寫回]，其原子性由行程內之序列化佇列提供，
 故僅單一行程內併發成立，跨行程併發不成立，詳見README之併發保證宣告。
@@ -109,14 +110,40 @@ autoGenPk為true時自動產生並以自有屬性寫入，為false時依「未�
 原因: 序列化只存自有屬性，若把繼承之id當成已帶，會寫入無id欄之列(主鍵遺失)或與資料庫內同值之既有列衝突、覆寫或誤刪；selectByPk收純量pk，無此問題；</p>
 <p>輸入之列與未給之欄(w-orm系列規則):</p>
 <ol>
-<li>陣列之每個元素各為一列：同一物件於一批內出現多次而未帶id者([row, row])各自補id而為多列，呼叫端之物件不被改寫；</li>
-<li>insert、insertBulk、save之值為undefined之欄視為未給：不存入該鍵(含巢狀物件內之鍵)，陣列內之undefined元素存為null；save既有之列保留庫內之值且不計為變更，須清空者給null；</li>
-<li>[{}]為一列沒有主鍵之資料：insert、insertBulk、save補id後寫入(autoGenPk為false者整批reject)，del該筆ok為0；[]、{}、[null]等無數據者回空結果，惟insert與save之option不可讀者仍整批reject；</li>
-<li>save同批內id相同者依輸入次序套用，以最後一筆為準；</li>
-<li>save更新既有之列時，有給之欄以新值整個取代，不分純量、陣列、物件，不往內合併；只要改物件欄之部分鍵者，先讀出再整欄寫回；存入後之內容與庫內相同者不寫入，nModified為0。</li>
+<li>
+<p>陣列之每個元素各為一列：同一物件於一批內出現多次而未帶id者([row, row])各自補id而為多列，呼叫端之物件不被改寫；</p>
+</li>
+<li>
+<p>insert、insertBulk、save之值為undefined之欄視為未給：不存入該鍵(含巢狀物件內之鍵)，陣列內之undefined元素存為null；save既有之列保留庫內之值且不計為變更，須清空者給null；</p>
+</li>
+<li>
+<p>[{}]為一列沒有主鍵之資料：insert、insertBulk、save補id後寫入(autoGenPk為false者整批reject)，del該筆ok為0；[]、{}、[null]等無數據者回空結果，惟insert與save之option不可讀者仍整批reject；</p>
+</li>
+<li>
+<p>save同批內id相同者依輸入次序套用，以最後一筆為準；</p>
+</li>
+<li>
+<p>save更新既有之列時，有給之欄以新值整個取代，不分純量、陣列、物件，不往內合併；只要改物件欄之部分鍵者，先讀出再整欄寫回；存入後之內容與庫內相同者不寫入，nModified為0。</p>
+</li>
+<li>
+<p>是否為陣列只看Array.isArray；帶自訂型別標籤(Symbol.toStringTag)而有欄位之物件為一列，只存入其自有欄位；</p>
+</li>
+<li>
+<p>insert、insertBulk、save之整批中有不是物件之元素(null、數字、字串、陣列、函數、Date與Map等內建型別)者，先於任何讀取與寫入整批reject，訊息為invalid data[&lt;索引&gt;]: must be an object，不隨autoGenPk改變；del之此類元素為該筆ok為0；</p>
+</li>
+<li>
+<p>只存入自有可列舉之欄位，繼承而來之存取器不讀取；複本(含error與change事件之data)上，繼承之可列舉存取器與名為id、toJSON之存取器讀得undefined或其上層之資料屬性；</p>
+</li>
+<li>
+<p>insert、insertBulk、save之資料含JSON不能存入之BigInt者，不論是否需要寫檔，一律整批reject；緩衝區已分離之位元組值視為不可讀而整批reject；</p>
+</li>
+<li>
+<p>帶toJSON函數之列存入其輸出，該輸出須保有同一id，否則拒絕，訊息為can not &lt;入口&gt; by data[k] whose toJSON does not keep the id；insert與insertBulk整批reject，save該筆ok為0並附err。</p>
+</li>
 </ol>
+<p>資料庫檔案之內容: 根不是一般物件，或本資料表之值不是陣列者，各操作皆整批reject而不寫檔，訊息為invalid database file: root must be an object、invalid database file: table must be an array。</p>
 <p>輸入之複製時點(w-orm系列規則，帳本R-ORMSTR-01規則1)：insert、insertBulk、save、del之data與option，以及select、delAll之find，皆於呼叫當下(回傳Promise之前)讀取並複製，
-呼叫返回後改動所給之物件(含Buffer之內容)不影響該次操作，排隊中之每次呼叫各持有一份複本；資料與選項不可讀者之拒絕仍於輪到時回報，條件不合者則於呼叫當下即拒絕。資料內之Error、URL與帶自訂型別標籤(Symbol.toStringTag)之物件不複製而沿用原物件，其內容於呼叫後改動者仍會寫入。</p>
+呼叫返回後改動所給之物件(含Buffer之內容)不影響該次操作，排隊中之每次呼叫各持有一份複本；資料與選項不可讀者之拒絕仍於輪到時回報，條件不合者則於呼叫當下即拒絕。欄位值為Error、URL與帶自訂型別標籤(Symbol.toStringTag)之物件者不複製而沿用原物件，其內容於呼叫後改動者仍會寫入。</p>
 <p>呼叫端給的值不可讀(讀取即拋錯，如拋錯之Symbol.toStringTag、已撤銷之Proxy、陷阱拋錯之Proxy、元素getter拋錯之陣列)者，於wsemi之判斷函數判為無效之分支以wsemi之chkReadable分辨，走原失敗通道並以固定詞彙拒絕，不被判為輸入無效而早退或當成選項預設值：
 寫入入口(insert、insertBulk、save、del)之data、insert之option.returnList、save之option.autoInsert與selectByPk之pk為整批reject(error事件恰一次後reject，資料庫不變)，建構函式之opt.url、opt.db、opt.cl、opt.useCache、opt.autoGenPk為同步throw，
 訊息為invalid data: must be a readable value、invalid option.returnList: must be a readable value、invalid option.autoInsert: must be a readable value、invalid pk: must be a readable value、invalid opt.&lt;名&gt;: must be a readable value(不含拋出者之原訊息與值)；
@@ -134,7 +161,7 @@ autoGenPk為true時自動產生並以自有屬性寫入，為false時依「未�
 原因為string contains lone surrogate、string contains NUL(僅主鍵)、not a string或string is empty(del之id未給、非字串或空字串)。
 U+FFFD本身與成對代理(emoji等)為良構，照常接受。既有資料不遷移，檢出與清除法見README。</li>
 </ol>
-<p>診斷輸出與錯誤值之遮罩(w-orm系列規則，共用實作為wsemi之getDiag系列函數，選項名稱與語意同w-serv-orm、w-orm-reladb，細節見wsemi之getDiag): 本套件唯一會寫console之情形，為change或error事件之訂閱函數自行拋錯(拋錯不影響本次操作之結果，僅輸出診斷)，
+<p>診斷輸出與錯誤值之遮罩(w-orm系列規則，共用實作為wsemi之getDiag系列函數，選項名稱與語意同w-serv-orm、w-orm-reladb，細節見wsemi之getDiag): 本套件唯一會寫console之情形，為change或error事件之訂閱函數自行拋錯或其回傳之Promise被拒絕(不影響本次操作之結果，僅輸出診斷)，
 一律經wsemi之getDiag所回傳之單一出口。預設只輸出固定標籤與不含個資之摘要，例如change handler threw { mode: 'insert', errType: 'Error' }
 (操作別、內建錯誤類別名稱與機器代碼如ENOENT，自訂類別名稱與未列入之代碼一律以Error或省略)，不含資料值、id、訂閱函數拋出之錯誤原文與堆疊。</p>
 <ol>
@@ -150,7 +177,7 @@ U+FFFD本身與成對代理(emoji等)為良構，照常接受。既有資料不�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line290">line 290</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line318">line 318</a>
     </li></ul></dd>
     
 
@@ -442,7 +469,7 @@ U+FFFD本身與成對代理(emoji等)為良構，照常接受。既有資料不�
                 </td>
             
 
-            <td class="description last"><p>輸入是否使用select快取，適用於單程序操作，預設false</p></td>
+            <td class="description last"><p>輸入是否使用select快取，預設false；同一行程內對同一檔案、同一資料表之寫入(不論由哪個實例)皆使快取失效，他行程之寫入則不會，故適用於單程序操作</p></td>
         </tr>
 
     
@@ -684,7 +711,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1604">line 1604</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1678">line 1678</a>
     </li></ul></dd>
     
 
@@ -819,7 +846,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳刪除結果物件{n,nDeleted,ok}，reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳刪除結果物件{n,nDeleted,ok}，reject回傳Error物件</p>
 </div>
 
 
@@ -862,7 +889,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1407">line 1407</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1487">line 1487</a>
     </li></ul></dd>
     
 
@@ -980,7 +1007,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳與輸入等長之刪除結果陣列，各筆為{n,nDeleted,ok}，n為主鍵命中筆數，單筆失敗或未給有效id者ok為0並附err，reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳與輸入等長之刪除結果陣列，各筆為{n,nDeleted,ok}，n為主鍵命中筆數，未給有效id者n為0、ok為0並附err，處理時拋錯者n為1、ok為0並附err，reject回傳Error物件</p>
 </div>
 
 
@@ -1028,7 +1055,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1069">line 1069</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1144">line 1144</a>
     </li></ul></dd>
     
 
@@ -1146,7 +1173,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳插入結果物件{n,nInserted,ok}，n為輸入筆數、nInserted成功時恆等於n，任一筆主鍵已存在則reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳插入結果物件{n,nInserted,ok}，n為輸入筆數、nInserted成功時恆等於n，任一筆主鍵已存在則reject回傳Error物件</p>
 </div>
 
 
@@ -1193,7 +1220,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line926">line 926</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line997">line 997</a>
     </li></ul></dd>
     
 
@@ -1437,7 +1464,7 @@ Date條件於本後端轉為ISO字串後以字典序比較(與字串型欄位亦
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve依returnList回傳插入結果：預設回傳聚合物件{n,nInserted,ok}，n為輸入筆數、nInserted為實際插入筆數；returnList為true時回傳逐筆陣列，各筆n恆為1(主鍵命中或經插入)、ok恆為1(insert之錯誤皆屬整批性而reject，不進逐筆)；reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve依returnList回傳插入結果：預設回傳聚合物件{n,nInserted,ok}，n為輸入筆數、nInserted為實際插入筆數；returnList為true時回傳逐筆陣列，各筆n恆為1(主鍵命中或經插入)、ok恆為1(insert之錯誤皆屬整批性而reject，不進逐筆)；reject回傳Error物件</p>
 </div>
 
 
@@ -1482,7 +1509,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1184">line 1184</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line1263">line 1263</a>
     </li></ul></dd>
     
 
@@ -1726,7 +1753,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳與輸入等長之儲存結果陣列，各筆為{n,nInserted,nModified,ok}，n為主鍵命中筆數，單筆失敗者ok為0並附err，reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳與輸入等長之儲存結果陣列，各筆為{n,nInserted,nModified,ok}，n為命中或新增之筆數(未命中且不插入者為0)，單筆失敗者n為1、ok為0並附err，reject回傳Error物件</p>
 </div>
 
 
@@ -1772,7 +1799,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line854">line 854</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line925">line 925</a>
     </li></ul></dd>
     
 
@@ -1887,7 +1914,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳數據物件，若無此主鍵或主鍵值無效則回傳null，reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳數據物件，若無此主鍵或主鍵值無效則回傳null，reject回傳Error物件</p>
 </div>
 
 
@@ -1932,7 +1959,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line786">line 786</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line857">line 857</a>
     </li></ul></dd>
     
 
@@ -2067,7 +2094,7 @@ autoInsert為false而主鍵不存在(不會寫入)者亦先經同一檢核；寫
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve回傳數據陣列，無符合數據回傳空陣列，reject回傳錯誤訊息</p>
+    <p>回傳Promise，resolve回傳數據陣列，無符合數據回傳空陣列，reject回傳Error物件</p>
 </div>
 
 
@@ -2117,7 +2144,7 @@ select亦納入序列化，令其不致與寫入之整檔替換交錯。</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line376">line 376</a>
+        <a href="WOrmLowdb.mjs.html">WOrmLowdb.mjs</a>, <a href="WOrmLowdb.mjs.html#line425">line 425</a>
     </li></ul></dd>
     
 
@@ -2201,7 +2228,7 @@ select亦納入序列化，令其不致與寫入之整檔替換交錯。</p>
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 07:20:43 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 03:01:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
