@@ -309,17 +309,17 @@ describe('write-pre-error', function() {
                 })
             }
 
-            //複製之後讀取原型上之id存取器而拋出之外來值(procPk): 不屬入口階段之複製處, 維持原通道與原行為(reject為拋出者本身或fail-closed副本, 訊息原樣經診斷遮罩, error事件之data為複製);
-            //del之id於逐筆讀取(ok為0, 見unit-diaglog-wire), 不在此列
+            //寫檔時呼叫原型上之方法toJSON而拋出之外來值: 不屬入口階段之複製處, 維持原通道與原行為(reject為拋出者本身或fail-closed副本, 訊息原樣經診斷遮罩, error事件之data為複製);
+            //del不寫入所給之資料, 不在此列; 原型上之存取器不讀取(帳本R-OWNDATA-01, 見unit-copyrows)
             if (entry.fn !== 'del') {
                 for (let tv of thrownValues) {
-                    it(`thrown value (${tv.key}) from an inherited id accessor (read after the copy): rejects with ${tv.selfOrCopy === true ? 'the thrown value or its copy' : 'the thrown value'}, one error event with string message "${tv.msg ?? tv.msgs.join('" or "')}", data is the copy, no change`, async function() {
+                    it(`thrown value (${tv.key}) from an inherited toJSON (called when the file is written): rejects with ${tv.selfOrCopy === true ? 'the thrown value or its copy' : 'the thrown value'}, one error event with string message "${tv.msg ?? tv.msgs.join('" or "')}", data is the copy, no change`, async function() {
                         //帳本規則1: 拋出值本身無法轉為字串者(null原型物件、message存取器拋錯、toString拋錯)亦須恰發出一次error事件(外審agy-opus F-01), reject之值為拋出者本身(自帶函數者可為副本, 見thrownValues)
                         let snapBefore = await snap(wo)
                         msgGetterHits = 0
                         let thrown = tv.mk()
                         let d = Object.create({
-                            get id() {
+                            toJSON() {
                                 throw thrown
                             },
                         }, { secret: { value: MARK, enumerable: true } })

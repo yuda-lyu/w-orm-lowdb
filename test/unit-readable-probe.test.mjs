@@ -1,7 +1,6 @@
 import assert from 'assert'
 import w from 'wsemi'
 import fs from 'fs'
-import cloneRows from '../src/cloneRows.mjs'
 import WOrm from '../src/WOrmLowdb.mjs'
 import { mkObserver } from './lib/mkObserver.mjs'
 
@@ -114,7 +113,7 @@ describe('readable-probe', function() {
             msg: 'gopdtag-boom',
             str: false,
             bol: false,
-            data: 'early', //自有標籤為'X'(非Object與Array), 資料型判斷函數只讀標籤即判為無效, 不讀屬性描述子
+            data: 'row', //自訂標籤而有欄位者為一列(帳本R-ROWSHAPE-01), 只讀其欄位, 不讀標籤之描述子
             mk: () => new Proxy({ id: 'z1', [Symbol.toStringTag]: 'X' }, {
                 getOwnPropertyDescriptor(t, k) {
                     if (k === Symbol.toStringTag) {
@@ -130,7 +129,7 @@ describe('readable-probe', function() {
             msg: 'strlen-boom',
             str: false,
             bol: false,
-            data: 'early',
+            data: 'reject', //自訂標籤而有欄位者為一列(帳本R-ROWSHAPE-01), 其欄位length之讀取拋錯
             mk: () => ({
                 [Symbol.toStringTag]: 'String',
                 id: 'z1',
@@ -139,13 +138,13 @@ describe('readable-probe', function() {
                 },
             }),
         },
-        //iseobj之for...in走訪含原型鏈; 純量站點不讀
+        //只走訪自有之鍵(帳本R-OWNDATA-01), 不讀原型
         {
             key: 'object whose prototype is a Proxy with throwing ownKeys',
             msg: 'protokeys-boom',
             str: false,
             bol: false,
-            data: 'reject',
+            data: 'row',
             mk: () => {
                 let o = Object.create(new Proxy({}, { ownKeys: boom('protokeys-boom') }))
                 o.id = 'z1'
@@ -156,8 +155,8 @@ describe('readable-probe', function() {
         //讀全部自有鍵(字串與Symbol)之描述子, 此值之描述子本即不可讀, 故資料站點為不可讀('reject', 固定詞彙invalid data: must be a readable value, 原通道);
         //純量站點(str、bol)只讀型別標籤, 此值之標籤可讀, 故仍為可讀而無效(str: false、bol: false, 行為不變)
         { key: 'Proxy with only a Symbol key whose descriptor read throws', msg: 'symgopd-boom', str: false, bol: false, data: 'reject', mk: () => new Proxy({}, { ownKeys: () => [Symbol('s')], getOwnPropertyDescriptor: boom('symgopd-boom') }) },
-        //標籤非Object者: 判斷函數(iseobj)不讀鍵, 為可讀而無效(早退); 資料站點之ownKeys只對標籤為[object Object]者給(chkReadable之ownKeys對任何標籤皆讀Reflect.ownKeys, 型別陣列與Buffer會一次展開全部索引鍵), 故ownKeys拋錯者不被讀到
-        { key: 'Proxy with a Map tag whose ownKeys throws', msg: null, str: false, bol: false, data: 'early', mk: () => new Proxy({ [Symbol.toStringTag]: 'Map', id: 'z1' }, { ownKeys: boom('maptag-ownkeys-boom') }) },
+        //自訂標籤之物件(非內建型別): 資料站點須讀鍵才能判定是否為一列(帳本R-ROWSHAPE-01), 故ownKeys拋錯者為不可讀; 內建型別(型別陣列、Buffer等)不讀鍵
+        { key: 'Proxy with a Map tag whose ownKeys throws', msg: 'maptag-ownkeys-boom', str: false, bol: false, data: 'reject', mk: () => new Proxy({ [Symbol.toStringTag]: 'Map', id: 'z1' }, { ownKeys: boom('maptag-ownkeys-boom') }) },
         //陣列(標籤[object Array]): isarr/isearr不讀鍵, 空陣列為可讀而無效(早退); ownKeys不給
         { key: 'empty array Proxy whose ownKeys throws', msg: null, str: false, bol: false, data: 'early', mk: () => new Proxy([], { ownKeys: boom('arrkeys-boom') }) },
         //elements:'first'(isearr之長度與[0]描述子, 規則二.4對照): 空陣列Proxy其length之描述子讀取拋錯者為不可讀(修前本地探針只讀length值而早退, 第557項起依chkReadable)
@@ -212,6 +211,7 @@ describe('readable-probe', function() {
         'Proxy whose has trap throws',
         'one-element array whose [0] getter throws from the 2nd read',
         'Proxy whose ownKeys throws from the 2nd call',
+        'object with a String tag whose length getter throws',
     ]
     for (let k of KINDS) {
         k.dfixed = k.data === 'reject'
@@ -289,6 +289,17 @@ describe('readable-probe', function() {
                             assert.deepStrictEqual(await snap(wo), snapBefore, `${entry.fn} database should be unchanged`)
                             let r = await wo.insert({ id: `next-${nNext++}` })
                             assert.strict.equal(r.nInserted, 1, `${entry.fn} following insert should work`)
+                        })
+                    }
+                    else if (kind.data === 'row') {
+                        it(`${kind.key}: taken as one row with its own fields`, async function() {
+                            await wo.del({ id: 'z1' })
+                            let out = await ob.run(() => entry.call(wo, kind.mk()))
+                            assert.strict.equal(out.ok, true)
+                            assert.notDeepStrictEqual(out.val, entry.early())
+                            assert.deepStrictEqual(out.evs.filter((v) => v.t === 'error'), [])
+                            assert.deepStrictEqual((await wo.select({ id: 'z1' })).map((v) => ({ ...v })), entry.fn === 'del' ? [] : [{ id: 'z1' }])
+                            await wo.del({ id: 'z1' })
                         })
                     }
                     else {
@@ -449,43 +460,24 @@ describe('readable-probe', function() {
         })
     })
 
-    //逐筆結果之錯誤訊息(getErrMsg之isestr站點, 'str'): 呼叫端拋出之值其message於修前不可讀者, del逐筆之catch內procMsg拋出而使整批走原通道(error事件恰一次後reject);
-    //其餘(判斷函數本就不讀者)為該筆ok為0附訊息
-    describe('message of a thrown value (per-record catch)', function() {
-        //inheritedGetterThrows, 原型上之id存取器拋出{message: m}(cloneDeep保留原型, del於逐筆讀取id時才拋)
-        let inheritedGetterThrows = (m) => {
-            let P = {
-                get id() {
-                    throw { message: m } //eslint-disable-line no-throw-literal
-                },
-            }
-            let o = Object.create(P)
-            o.a = 1
-            return o
-        }
-        let wo = null
-        let ob = null
-        before(async function() {
-            wo = mk('errmsg')
-            ob = mkObserver(wo)
-            await wo.insertBulk(seed())
-        })
-        for (let kind of KINDS_STR_T) {
-            it(`del, message = ${kind.key}: whole batch rejects after one error event`, async function() {
-                //spec(R-WRITE-ERR-01規則7): message不可讀者走原失敗通道(整批reject), 不被判為無訊息而回該筆ok為0
+    //原型上之id存取器不讀取(帳本R-OWNDATA-01), 故其拋出之值不影響del之逐筆結果
+    describe('id accessor on the prototype of a row given to del', function() {
+        for (let kind of [...KINDS_STR_T, ...KINDS_STR_F]) {
+            it(`throwing a value whose message is ${kind.key}: not read, that record fails as one without a primary key`, async function() {
+                let wo = mk('errmsg')
+                let ob = mkObserver(wo)
+                await wo.insertBulk(seed())
                 let snapBefore = await snap(wo)
-                let out = await ob.run(() => wo.del(inheritedGetterThrows(kind.mk())))
-                chkBlocked(out, 'del', FIXED('err.message'))
+                let n = 0
+                let row = Object.assign(Object.create({
+                    get id() {
+                        n++
+                        throw { message: kind.mk() } //eslint-disable-line no-throw-literal
+                    },
+                }), { a: 1 })
+                let out = await ob.run(() => wo.del(row))
+                assert.deepStrictEqual([out.ok, out.val, n], [true, [{ n: 0, nDeleted: 0, ok: 0, err: 'invalid id: not a string at [data[0].id]' }], 0])
                 assert.deepStrictEqual(await snap(wo), snapBefore)
-            })
-        }
-        for (let kind of KINDS_STR_F) {
-            it(`control (message = ${kind.key}): not read by isestr, so that record fails with ok 0 and the batch resolves (unchanged)`, async function() {
-                let out = await ob.run(() => wo.del(inheritedGetterThrows(kind.mk())))
-                assert.strict.equal(out.ok, true)
-                assert.strict.equal(out.val.length, 1)
-                assert.strict.equal(out.val[0].ok, 0)
-                assert.strict.equal(typeof out.val[0].err, 'string')
             })
         }
     })
@@ -543,30 +535,20 @@ describe('readable-probe', function() {
             assert.deepStrictEqual(out.val, { n: 2, nInserted: 2, ok: 1 })
             assert.deepStrictEqual((await snap(wo)).map((v) => v.id), ['g1', 'p1'])
         })
-        it('insert: the [0] getter of a valid one-element array is read exactly as often as isearr plus cloneRows read it (no extra read by the probe)', async function() {
-            //spec(R-WRITE-ERR-01規則7): 判斷函數回true(有效)時不探, 有效資料之讀取次序與次數同修前; 基準為對同形陣列單獨呼叫isearr與cloneRows之讀取次數
-            let mkCounted = () => {
-                let a = [0]
-                let h = { n: 0 }
-                Object.defineProperty(a, '0', {
-                    get() {
-                        h.n++
-                        return { id: 'e1' }
-                    },
-                    enumerable: true,
-                })
-                return { a, h }
-            }
-            let base = mkCounted()
-            w.isearr(base.a)
-            cloneRows(base.a)
-            assert.strict.ok(base.h.n >= 2, 'baseline should read [0] at least twice')
+        it('insert: the [0] getter of a valid one-element array is read twice: to tell whether there is a row, and to copy it', async function() {
+            //spec(R-WRITE-ERR-01規則7): 判定為有列時不探, 不多讀
+            let n = 0
+            let a = Object.defineProperty([0], '0', {
+                get() {
+                    n++
+                    return { id: 'e1' }
+                },
+                enumerable: true,
+            })
             let wo = mk('ctl-elem-count0')
-            let t = mkCounted()
-            let r = await wo.insert(t.a)
-            assert.deepStrictEqual(r, { n: 1, nInserted: 1, ok: 1 })
+            assert.deepStrictEqual(await wo.insert(a), { n: 1, nInserted: 1, ok: 1 })
             assert.deepStrictEqual((await snap(wo)).map((v) => v.id), ['e1'])
-            assert.strict.equal(t.h.n, base.h.n, 'reads of [0] should equal isearr + cloneRows')
+            assert.strict.equal(n, 2)
         })
         it('insert: the [1] getter of a valid two-element array is read once (by cloneDeep only)', async function() {
             //spec(R-WRITE-ERR-01規則7): 探針範圍不擴大(length為2時判斷函數不讀任何元素, 探針亦不讀)
@@ -585,23 +567,14 @@ describe('readable-probe', function() {
             assert.strict.equal(hits, 1, 'element [1] should be read once by cloneDeep only')
         })
         for (let entry of entries) {
-            it(`${entry.key}: own keys of a non-Object tag are never read (typed arrays and Buffers would be enumerated whole), early return`, async function() {
-                //spec(第557項,規則二.4: ownKeys對照iseobj之for...in): iseobj只對標籤為[object Object]者讀鍵, 資料站點不得對其餘標籤(Uint8Array、Buffer、Map、Date等)讀鍵;
-                //以標籤偽裝為各種內建類型之物件, 其ownKeys陷阱計次, 讀到即不符; 對照組: 標籤為Object者之ownKeys必被讀(由KINDS之ownKeys拋錯案證明)
-                let wo = mk(`ctl-nokeys-${entry.key}`)
-                let ob = mkObserver(wo)
+            it(`${entry.key}: an object with a tag of its own is one row, whatever the tag; a built-in value is not and its keys are not read`, async function() {
+                //spec(帳本R-ROWSHAPE-01): 以內部槽判定內建型別而不看標籤; 型別陣列與Buffer之鍵為全部索引, 不得展開(見上方1e6之Uint8Array)
                 for (let tag of ['Uint8Array', 'Map', 'Date', 'Array Buffer', 'Set']) {
-                    let n = 0
-                    let p = new Proxy({ [Symbol.toStringTag]: tag, id: 'k1' }, {
-                        ownKeys(t) {
-                            n++
-                            return Reflect.ownKeys(t)
-                        },
-                    })
-                    let out = await ob.run(() => entry.call(wo, p))
+                    let wo = mk(`ctl-tag-${entry.key}`)
+                    let ob = mkObserver(wo)
+                    let out = await ob.run(() => entry.call(wo, new Proxy({ [Symbol.toStringTag]: tag, id: 'k1' }, {})))
                     assert.strict.equal(out.ok, true, tag)
-                    assert.deepStrictEqual(out.val, entry.early(), tag)
-                    assert.strict.equal(n, 0, `${tag}: ownKeys trap should not be called`)
+                    assert.strict.ok(entry.fn === 'del' ? out.val.length === 1 : (await wo.selectByPk('k1')) !== null, tag)
                 }
             })
         }

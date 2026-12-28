@@ -387,9 +387,17 @@ describe('unit-savetype', function() {
 
         it('content that cannot be stored, and is replaced by a later row with the same id: only the last content is written', async function() {
             let c = mk()
-            let rows = [{ id: 'a', f: 5n }, { id: 'a', g: 1 }, { id: 'a', f: 1 }]
+            let ring = {}
+            ring.self = ring
+            let rows = [{ id: 'a', f: ring }, { id: 'a', g: 1 }, { id: 'a', f: 1 }]
             assert.deepEqual(await c.wo.save(rows), [INS, MOD, MOD])
             assert.deepEqual(await c.raw(), [{ id: 'a', f: 1, g: 1 }])
+        })
+
+        it('a BigInt rejects the whole call, also when a later row with the same id replaces it', async function() {
+            let c = mk()
+            await assert.rejects(c.wo.save([{ id: 'a', f: 5n }, { id: 'a', f: 1 }]), TypeError)
+            assert.deepEqual(await c.raw(), [])
         })
 
         it('isSameJson: fields that are not stored count as absent, the order of keys does not matter', function() {

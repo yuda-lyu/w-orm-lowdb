@@ -227,10 +227,10 @@ describe('diaglog-wire', function() {
             let w = wo(mkOpt())
             let evs = []
             w.on('error', (m, d, msg) => evs.push([m, msg]))
-            //外來錯誤之觸發: 原型上之id存取器拋出(於複製之後之procPk讀取時拋出, 屬外來值之整批站點);
+            //外來錯誤之觸發: 原型上之方法toJSON拋出(寫檔時呼叫, 屬外來值之整批站點); 原型上之存取器不讀取(帳本R-OWNDATA-01);
             //自有存取器於複製階段拋出者自第557項對齊輪A3起轉固定詞彙invalid data: must be a readable value(不轉出拋出者, 見unit-readable-align)
             let err = await rejectOf(w.insert(Object.create({
-                get id() {
+                toJSON() {
                     throw e
                 }
             }, { x: { value: 1, enumerable: true } })))
@@ -318,15 +318,15 @@ describe('diaglog-wire', function() {
             })
         }
 
-        it('整批站點(使用端資料觸發之拋錯): 存取器拋出含網址帳密之錯誤, reject為同類別之副本、訊息帳密以***取代, 呼叫端原錯誤物件不被改動', async function() {
+        it('整批站點(使用端資料觸發之拋錯): toJSON拋出含網址帳密之錯誤, reject為同類別之副本、訊息帳密以***取代, 呼叫端原錯誤物件不被改動', async function() {
             let orig = new TypeError(`up mysql://root:${SECRET}@h/db end`)
             orig.code = 'EUP'
             let w = wo(mkOpt())
             let evs = []
             w.on('error', (m, d, msg) => evs.push([m, msg]))
-            //觸發: 原型上之id存取器(複製之後讀取時拋出); 自有存取器於複製階段轉固定詞彙(第557項對齊輪A3)
+            //觸發: 原型上之方法toJSON(寫檔時呼叫); 自有存取器於複製階段轉固定詞彙(第557項對齊輪A3)
             let err = await rejectOf(w.insertBulk([Object.create({
-                get id() {
+                toJSON() {
                     throw orig
                 }
             }, { x: { value: 1, enumerable: true } })]))
@@ -340,16 +340,16 @@ describe('diaglog-wire', function() {
         it('整批站點(使用端拋出字串): 字串reject經樣式遮罩(Bearer、token=、"password":)', async function() {
             let w = wo(mkOpt())
             let s = 'h Bearer abc.def t token=xyz123 j {"password":"qq"} a authorization: Basic dXNlcjpwdw=='
-            //觸發: 原型上之id存取器(複製之後讀取時拋出); 自有存取器於複製階段轉固定詞彙(第557項對齊輪A3)
+            //觸發: 原型上之方法toJSON(寫檔時呼叫); 自有存取器於複製階段轉固定詞彙(第557項對齊輪A3)
             let err = await rejectOf(w.insert(Object.create({
-                get id() {
+                toJSON() {
                     throw s
                 }
             }, { x: { value: 1, enumerable: true } })))
             assert.strictEqual(err, 'h Bearer *** t token=*** j {"password":"***"} a authorization: ***')
         })
 
-        it('del逐筆站點: 繼承存取器id拋出含憑證之錯誤, 該筆ok為0、err已遮罩, error事件之訊息同', async function() {
+        it('del: 原型上之id存取器不讀取, 其拋出之錯誤不出現於結果與事件', async function() {
             let w = wo(mkOpt())
             let evs = []
             w.on('error', (m, d, msg) => evs.push([m, msg]))
@@ -361,39 +361,28 @@ describe('diaglog-wire', function() {
                     throw new Error(`up2 mysql://root:${SECRET}@h/db end`)
                 }
             })
-            let res = await w.del([new Item()])
-            assert.deepStrictEqual(res, [{ n: 1, nDeleted: 0, ok: 0, err: 'up2 mysql://***@h/db end' }])
-            assert.deepStrictEqual(evs, [['del', 'up2 mysql://***@h/db end']])
+            let res = await w.del([Object.assign(new Item(), { v: 1 })])
+            assert.deepStrictEqual(res, [{ n: 0, nDeleted: 0, ok: 0, err: 'invalid id: not a string at [data[0].id]' }])
+            assert.deepStrictEqual(evs, [['del', 'invalid id: not a string at [data[0].id]']])
         })
 
-        it('save逐筆站點: 更新既有列之再檢核(讀巢狀物件之繼承存取器)拋出含憑證之錯誤, 該筆ok為0、err已遮罩, error事件之訊息同', async function() {
+        it('整批站點(save之資料檢核): 不複製之值(Error)其原型上之存取器拋出含憑證之錯誤, reject已遮罩, error事件之訊息同, 資料庫不變', async function() {
             let w = wo(mkOpt())
             await w.insert({ id: 'k1', v: 1 })
-
-            // mkItem, 巢狀物件之繼承存取器讀取超過limit次後拋錯; 先數出全部讀取次數, 再令最後一次(更新時之再檢核)拋錯
-            let nRead = 0
-            let mkItem = (limit) => {
-                let sub = Object.create({
-                    get note() {
-                        nRead++
-                        if (nRead > limit) {
-                            throw new Error(`up3 mysql://root:${SECRET}@h/db end`)
-                        }
-                        return 'n'
+            let v = Object.setPrototypeOf(new Error('e'), Object.create(Error.prototype, {
+                note: {
+                    enumerable: true,
+                    get() {
+                        throw new Error(`up3 mysql://root:${SECRET}@h/db end`)
                     }
-                })
-                return { id: 'k1', v: 2, sub }
-            }
-            assert.deepStrictEqual((await w.save([mkItem(Infinity)])).map((v) => v.ok), [1])
-            let n = nRead
-            assert.ok(n >= 2, `入口檢核與再檢核各讀取一次以上: ${n}`)
-            nRead = 0
-
+                }
+            }))
             let evs = []
             w.on('error', (m, d, msg) => evs.push([m, msg]))
-            let res = await w.save([mkItem(n - 1)])
-            assert.deepStrictEqual(res, [{ n: 1, nInserted: 0, nModified: 0, ok: 0, err: 'up3 mysql://***@h/db end' }])
+            let err = await rejectOf(w.save([{ id: 'k1', v }]))
+            assert.strictEqual(err.message, 'up3 mysql://***@h/db end')
             assert.deepStrictEqual(evs, [['save', 'up3 mysql://***@h/db end']])
+            assert.deepStrictEqual(await w.select(), [{ id: 'k1', v: 1 }])
         })
 
     })
@@ -443,7 +432,7 @@ describe('diaglog-wire', function() {
             assert.deepStrictEqual(evs, [['select', expected], ['delAll', expected]])
         })
 
-        it('save逐筆(字串良構之前置檢核)與更新既有列之再檢核之invalid data: 逐筆err逐字原樣, error事件之訊息同', async function() {
+        it('save逐筆(字串良構之檢核)之invalid data: 逐筆err逐字原樣, error事件之訊息同', async function() {
             let w = wo(mkOpt())
             await w.insert({ id: 'k1', v: 1 })
             let evs = []
@@ -453,21 +442,6 @@ describe('diaglog-wire', function() {
             let res = await w.save([{ id: 'k1', [KP]: '\ud800' }, { id: 'k2', [KP]: '\ud800' }])
             assert.deepStrictEqual(res.map((v) => v.err), [e0, e1])
             assert.deepStrictEqual(evs, [['save', e0], ['save', e1]])
-
-            // 更新既有列之再檢核: 前置檢核讀繼承存取器時自有欄位被改寫為孤立代理
-            let item = Object.create({
-                get flip() {
-                    this[KP] = '\ud800'
-                    return 'ok'
-                }
-            })
-            item.id = 'k1'
-            item[KP] = 'ok'
-            evs.length = 0
-            let r2 = await w.save([item])
-            let e2 = `invalid data: string contains lone surrogate at [data[0].${KP}]`
-            assert.deepStrictEqual(r2.map((v) => v.err), [e2])
-            assert.deepStrictEqual(evs, [['save', e2]])
         })
 
         it('del逐筆之無效主鍵與procPk之固定詞彙: 逐字原樣', async function() {
@@ -563,9 +537,9 @@ describe('diaglog-wire', function() {
             assert.strictEqual(count(code, /err: getErrMsg\(/g), 0)
         })
 
-        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰6處throw(chkDataDate、procPk、procWellFormed、insertBulk主鍵衝突、save逐筆之前置檢核與更新既有列之再檢核各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅2處(procFind之isoFind、select不可達之固定訊息; 建構檢核在chkStoreOpt.mjs)', function() {
+        it('[靜態] 固定詞彙之錯誤: 以mkErr建立者恰9處throw(資料庫檔之根與資料表各1、chkDataDate、assertRows、procPk、procWellFormed、toRow、insertBulk主鍵衝突、save逐筆之前置檢核各1), 另以mkReadErr建立之「不可讀」拒絕恰6處throw(第557項: assertReadable 1、assertReadableData之標籤讀取與唯一元素自讀各1、getOptVal之容器與成員各1、cloneInput 1; 皆登錄為自有錯誤與不可讀拒絕), 其餘new Error僅2處(procFind之isoFind、select不可達之固定訊息; 建構檢核在chkStoreOpt.mjs)', function() {
             let code = stripComments(fs.readFileSync(srcFile, 'utf8'))
-            assert.strictEqual(count(code, /throw mkErr\(/g), 6)
+            assert.strictEqual(count(code, /throw mkErr\(/g), 9)
             assert.strictEqual(count(code, /throw mkReadErr\(/g), 6)
             let news = code.split('\n').filter((line) => /new Error\(/.test(line)).map((v) => v.trim())
             let prefixes = [

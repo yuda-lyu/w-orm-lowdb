@@ -341,6 +341,22 @@ describe('pk own enumerable only', function() {
             assert.strictEqual(t.evs.length, 0)
         })
 
+        //O2: 補上之主鍵為一般之資料屬性(可列舉、可改寫、可刪除), 監聽者所得之資料可照常改寫
+        for (let api of ['insert', 'insertBulk', 'save']) {
+            it(`${api}: generated id is an ordinary writable property in the change event data`, async function() {
+                let t = mk()
+                let k = uniq()
+                await t.wo[api]([Object.assign(Object.create({ id: `inh-${k}` }), { name: `n-${k}` }), { name: `m-${k}` }])
+                let ev = t.evs[t.evs.length - 1] //save另就各筆插入先發出insert
+                assert.deepStrictEqual([ev.type, ev.mode, ev.data.length], ['change', api, 2])
+                for (let v of ev.data) {
+                    let { value, ...flags } = Object.getOwnPropertyDescriptor(v, 'id')
+                    assert.match(value, reUuid)
+                    assert.deepStrictEqual(flags, { writable: true, enumerable: true, configurable: true })
+                }
+            })
+        }
+
         //O5: selectByPk收純量pk; 傳入物件(帶繼承id)回null且不發事件; 純量pk照常
         it('selectByPk: object carrying an inherited id returns null without events; plain pk still works', async function() {
             let t = mk()
@@ -376,7 +392,7 @@ describe('pk own enumerable only', function() {
                     assert.strictEqual(cnt, 1)
                 })
 
-                it(`${api}: inherited accessor id getter is read exactly once (autoGenPk: ${autoGenPk})`, async function() {
+                it(`${api}: inherited accessor id getter is not read (autoGenPk: ${autoGenPk})`, async function() {
                     let t = mk({ autoGenPk })
                     let k = uniq()
                     let cnt = 0
@@ -392,9 +408,9 @@ describe('pk own enumerable only', function() {
                         await t.wo[api]([row])
                     }
                     catch (err) {
-                        //autoGenPk為false時insert類入口依「未帶」reject, 讀取次數仍須為1
+                        //autoGenPk為false時insert類入口依「未帶」reject, 亦不讀取
                     }
-                    assert.strictEqual(cnt, 1)
+                    assert.strictEqual(cnt, 0)
                 })
             }
         }

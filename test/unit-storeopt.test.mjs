@@ -55,16 +55,25 @@ describe('storeopt', function() {
             assert.deepEqual(bad[`opt.${key} has a lone surrogate`], [`invalid opt.${key}: string contains lone surrogate`, []])
         })
 
-        it(`opt.${key} has a NUL: not refused here, left to the file system`, async function() {
-            let msg = ''
-            try {
-                let wo = WOrm({ url: path.join(mkDir(), 'u'), db: 'd', cl: 'c', [key]: key === 'url' ? path.join(mkDir(), 'a\u0000b') : 'a\u0000b' })
-                await wo.close?.()
+        it(`opt.${key} has a NUL: accepted when constructing, ${key === 'url' ? 'then every operation rejects with the error of the file system' : 'and used as given'}`, async function() {
+            let d = mkDir()
+            let loc = { url: 'u.json', db: 'd', cl: 'c', [key]: 'a\u0000b' }
+            let wo = WOrm({ ...loc, url: path.join(d, loc.url) })
+            let evs = []
+            wo.on('error', (...args) => evs.push(args))
+            if (key === 'url') {
+                for (let [fn, op] of Object.entries({ insert: () => wo.insert({ id: 'a' }), select: () => wo.select() })) {
+                    evs.length = 0
+                    await assert.rejects(op(), { code: 'ERR_INVALID_ARG_VALUE' }, fn)
+                    assert.deepEqual(evs.map((v) => v[0]), [fn])
+                }
+                assert.deepEqual(fs.readdirSync(d), [])
+                return
             }
-            catch (err) {
-                msg = err.message
-            }
-            assert.ok(!msg.startsWith('invalid opt'), msg)
+            await wo.insert({ id: 'a' })
+            assert.deepEqual(await wo.select(), [{ id: 'a' }])
+            assert.deepEqual(names(d), [`${loc.url}:${loc.db}:${loc.cl}`])
+            assert.deepEqual(evs, [])
         })
 
         it(`opt.${key} of whitespace only is used as given`, async function() {

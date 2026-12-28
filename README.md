@@ -49,7 +49,14 @@ An operator for lowdb in nodejs.
 
 ### 快取
 
-`opt.useCache` 開啟時，`select` 與 `selectByPk` 之快取為行程內狀態：本行程之寫入會重設快取，他行程之寫入則不會，故縱使僅由他行程寫入亦可能讀到過期數據。該選項預設關閉，僅適用於單程序操作。
+`opt.useCache` 開啟時，`select` 與 `selectByPk` 之快取為行程內狀態：同一行程內對同一檔案、同一資料表之任何寫入皆使快取失效，不論由哪個實例寫入；他行程之寫入則不會，故縱使僅由他行程寫入亦可能讀到過期數據。該選項預設關閉，僅適用於單程序操作。
+
+### 資料庫檔案 (The database file)
+
+- 同一個檔案以不同寫法給予者(相對與絕對路徑、`.` 與 `..`、經目錄連結，及 Windows 之大小寫)，同一行程內之各實例共用同一佇列依序操作，不會互相覆蓋。
+- 檔案不存在或尚未有該資料表者，視為空表。
+- 檔案內容之根須為物件，該資料表之值須為陣列；不合者任何操作皆整批 reject，`error` 事件恰一次，不寫檔，訊息為 `invalid database file: root must be an object` 或 `invalid database file: table must be an array`。同一檔案內其他資料表之值不檢查，原樣保留。
+- 內容不是合法 JSON 者(含空檔)，任何操作皆以 JSON 剖析錯誤整批 reject，不寫檔。
 
 ### 條件(find)白名單 (Condition whitelist)
 
@@ -78,7 +85,7 @@ Date：本套件以 JSON 存檔，Date 存入後為 ISO 字串(`toISOString()`)�
 - 訊息為 `invalid data: Date year is out of range 0000-9999 at [<路徑>]`，路徑形如 `data[0].expireAt`、`data[2].list[1].t`(輸入為單一物件時視為長度 1 之陣列；物件之鍵非一般識別字者以 `["a.b"]` 表示)，不回顯值。於 reject 之前發出一次 `error` 事件，不發出 `change` 事件。
 - 整批中任一筆含範圍外 `Date` 即整批 reject，不讀檔、不寫檔，資料庫檔不變。`save` 即使因 `autoInsert: false` 而主鍵不存在(不會寫入)亦先經同一檢核。`autoGenPk: false` 而缺主鍵者仍先以缺主鍵訊息 reject。
 - 邊界 `0000-01-01T00:00:00.000Z` 與 `9999-12-31T23:59:59.999Z` 接受。無效 `Date`(`Invalid Date`)處置不變，序列化為 `null` 存入。
-- 只檢核 `Date` 物件，以 `JSON.stringify`(即實際寫入之序列化)之結果判定：已是字串者(如讀出後再存回之 `'+275760-09-13T00:00:00.000Z'`)、`Map`/`Set` 內之 `Date`(序列化為 `{}`)、非 `Date` 之 `toJSON` 物件(含 `Buffer`)之輸出皆不檢核；`TypedArray`、`DataView` 的自有屬性照常序列化，其內之 `Date` 會檢核。刻意構造之物件(自訂 `toJSON` 回傳含 `Date` 之物件、依屬性鍵或狀態回傳不同值之 `toJSON`、`Proxy` 包裝之 `Date`、`cloneDeep` 不複製之物件)不在檢核範圍。
+- 只檢核 `Date` 物件，以 `JSON.stringify`(即實際寫入之序列化)之結果判定：已是字串者(如讀出後再存回之 `'+275760-09-13T00:00:00.000Z'`)、`Map`/`Set` 內之 `Date`(序列化為 `{}`)、非 `Date` 之 `toJSON` 物件(含 `Buffer`)之輸出皆不檢核；`TypedArray`、`DataView` 上另掛之屬性不存入，亦不檢核。刻意構造之物件(自訂 `toJSON` 回傳含 `Date` 之物件、依屬性鍵或狀態回傳不同值之 `toJSON`、`Proxy` 包裝之 `Date`、`cloneDeep` 不複製之物件)不在檢核範圍。
 - 原因：範圍外 `Date` 存為 `+yyyyyy-…`、`-yyyyyy-…` 字串後，字典序與時間序顛倒。例如以 `new Date(8.64e15)` 作「永不過期」哨兵，`delAll({ t: { $lt: new Date() } })` 會因字典序把它當成過去而刪除。「永不過期」請改用 `null`，或範圍內之 `new Date('9999-12-31T23:59:59.999Z')`(此二者不會被 `{ t: { $lt: 現在 } }` 命中，但仍會被 `$ne`、`$nin` 命中，依條件自行斟酌)。
 
 **既有資料不遷移、不改讀取**：1.0.34 起寫入拒收，但資料庫檔內已存在之範圍外 `Date` 字串仍有字典序風險，請自行清理或改寫。例如 `let rows = (await wo.select()).filter((v) => /^[+-]\d{6}-/.test(v.t))` 找出欄位 `t` 為範圍外字串者(巢狀欄位同理自行走訪)，再 `for (let v of rows) { await wo.save({ id: v.id, t: null }) }` 或以範圍內之值覆寫。
@@ -134,14 +141,16 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 `insert`、`insertBulk`、`save`、`del` 之資料與選項，以及 `select`、`delAll` 之條件，皆於呼叫當下(回傳 Promise 之前)讀取並複製，`w-orm-*` 系列一致。呼叫返回後即可改動或重複使用所給之物件(含 `Buffer`)，不必等寫入完成。
 
 - 尚未完成之每次呼叫各持有一份複本：同時送出 100 次、每次 1 MB 之 `Buffer`，約多用 100 MB 記憶體。大量寫入請逐次 `await`。字串之內容不複製。
-- `Error`、`URL` 與帶自訂 `Symbol.toStringTag` 之物件不複製，寫入時才讀取其內容；含此類值之列請於寫入完成後才改動。
+- 欄位值為 `Error`、`URL` 或帶自訂 `Symbol.toStringTag` 之物件者不複製，寫入時才讀取其內容；含此類值之列請於寫入完成後才改動。列本身帶自訂 `Symbol.toStringTag` 者照常複製其自有欄位。
+- 位元組值(`Buffer`、型別陣列、`ArrayBuffer` 等)只複製其位元組，另掛於其上之屬性不存入；緩衝區已分離(內容已轉移至他處)者整批 reject(`invalid data: must be a readable value`)。
+- 檢核與寫入皆用該複本，且只讀取自有可列舉之欄位；原型上之存取器不會被呼叫，其值不存入。
 - 資料與選項不可讀者，仍於輪到該次操作時才 reject 並發 `error` 事件，次序在先前各次呼叫之後；`select`、`delAll` 之條件不合者，於呼叫當下即 reject 並發 `error` 事件。
 
 ### 主鍵之未帶與給了、不可讀之輸入 (Given primary key and unreadable input)
 
 **主鍵 `id` 只有三種「未帶」**：`undefined`、`null`、空字串(含鍵不存在)。`autoGenPk` 為 `true`(預設)時自動產生；為 `false` 時整批 reject(`can not <入口> by data[<k>] without valid id when autoGenPk is false`，`save` 亦同)。
 
-**主鍵只認自有可列舉之資料屬性**：列之 `id` 為繼承(在原型鏈上，如 `Object.assign(Object.create({ id: 'a9' }), { name: 'n' })`，或類別原型上之 getter、資料屬性)或自有不可列舉者，一律視為「未帶」，不論繼承值為字串、數字或物件：`autoGenPk` 為 `true` 時補新主鍵並以自有屬性存入，為 `false` 時依上列「未帶」之訊息整批 reject；`del` 對繼承之有效字串 `id` 視為未給(該筆 `ok: 0`，`err` 為 `invalid id: not a string at [data[<k>].id]`)，不刪除同值之既有列；`selectByPk` 收純量 `pk`，不受影響。自有可列舉之 `id`(含遮蔽繼承者、自有存取器經複製成資料屬性)行為不變。原因：資料以 JSON 存檔，只存自有屬性；若把繼承之 `id` 當成已帶，會存入沒有 `id` 欄之列(主鍵遺失)，或與資料庫內同值之既有列衝突(`insert` 靜默跳過、`insertBulk` 整批 reject、`save` 覆寫該既有列、`del` 刪除該既有列)。
+**主鍵只認自有可列舉之資料屬性**：列之 `id` 為繼承(在原型鏈上，如 `Object.assign(Object.create({ id: 'a9' }), { name: 'n' })`，或類別原型上之 getter〔不會被呼叫〕、資料屬性)或自有不可列舉者，一律視為「未帶」，不論繼承值為字串、數字或物件：`autoGenPk` 為 `true` 時補新主鍵並以自有屬性存入，為 `false` 時依上列「未帶」之訊息整批 reject；`del` 對繼承之有效字串 `id` 視為未給(該筆 `ok: 0`，`err` 為 `invalid id: not a string at [data[<k>].id]`)，不刪除同值之既有列；`selectByPk` 收純量 `pk`，不受影響。自有可列舉之 `id`(含遮蔽繼承者、自有存取器經複製成資料屬性)行為不變。原因：資料以 JSON 存檔，只存自有屬性；若把繼承之 `id` 當成已帶，會存入沒有 `id` 欄之列(主鍵遺失)，或與資料庫內同值之既有列衝突(`insert` 靜默跳過、`insertBulk` 整批 reject、`save` 覆寫該既有列、`del` 刪除該既有列)。
 
 **「給了」而非字串者一律拒絕，不補值、不替換為新主鍵**(數字、布林、物件、陣列、`String` 包裝物件、`Symbol`、`BigInt`、`Date`、函數等)：主鍵為資料之身分，呼叫端給了錯值卻被換成新主鍵寫入，事後無從對應。不隨 `autoGenPk` 改變，訊息為固定詞彙 `invalid id: not a string at [data[<k>].id]`，不回顯值；失敗通道依各入口既有者：
 
@@ -162,7 +171,7 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 **選項容器本身不可讀**(`option`、建構時之 `opt` 為已撤銷之 `Proxy`、`get` 陷阱拋錯等，讀其成員即拋錯)者，訊息為 `invalid option: must be a readable value`(`insert`、`save` 之 `option`；`insert` 讀 `option` 先於判定 `data`，`save` 先判定並複製 `data` 再讀 `option`；無數據時亦讀取)與 `invalid opt: must be a readable value`(建構時同步 throw)；**容器可讀而其成員為拋錯之存取器**(`opt.<鍵>`、`option.returnList`、`option.autoInsert`)者，訊息為 `invalid <容器>.<鍵>: must be a readable value`；皆走原失敗通道，不轉出存取器或陷阱拋出之文字。
 
-**資料內巢狀之不可讀值**(`id` 值、列之成員、陣列其後之元素、各欄位值為已撤銷之 `Proxy` 或拋錯之存取器等)由複製資料時讀取，其拋錯者與頂層 `data` 不可讀同一通道(`invalid data: must be a readable value`，`error` 事件恰一次且 `data` 引數為 `null`，資料庫不變)；複製處不分辨拋出之原因，故無法複製者(原型為 `null` 之 `Date`、過深之巢狀等)亦同此訊息。複製之後讀取原型上之存取器等所拋出之外來值，維持原通道與原訊息(經診斷遮罩，見下節)。**入口階段(`option` 之讀取、`data` 之判定與複製)之拒絕，`error` 事件之 `data` 引數一律為 `null`**(不把不可讀之值交給訂閱函數)；入口階段之後之拒絕(如 `invalid id`、Date 年份範圍外)與逐筆失敗，`data` 維持為複製或該筆，不變。
+**資料內巢狀之不可讀值**(`id` 值、列之成員、陣列其後之元素、各欄位值為已撤銷之 `Proxy` 或拋錯之存取器等)由複製資料時讀取，其拋錯者與頂層 `data` 不可讀同一通道(`invalid data: must be a readable value`，`error` 事件恰一次且 `data` 引數為 `null`，資料庫不變)；複製處不分辨拋出之原因，故無法複製者(原型為 `null` 之 `Date`、過深之巢狀等)亦同此訊息。複製之後由值之 `toJSON` 等方法所拋出之外來值，維持原通道與原訊息(經診斷遮罩，見下節)。**入口階段(`option` 之讀取、`data` 之判定與複製)之拒絕，`error` 事件之 `data` 引數一律為 `null`**(不把不可讀之值交給訂閱函數)；入口階段之後之拒絕(如 `invalid id`、Date 年份範圍外)與逐筆失敗，`data` 維持為複製或該筆，不變。
 
 ### 輸入之列與未給之欄 (Rows and fields that are not given)
 
@@ -175,10 +184,15 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 | 巢狀物件內值為 `undefined` 之鍵 | 不存入該鍵，不論深度。`save` 以給了之物件整個取代庫內之欄，故庫內同名之巢狀鍵不保留 |
 | 陣列內之 `undefined` 與空位 | 保留位置，存為 `null`；`save` 更新既有陣列時亦同，該位置原有之元素不保留 |
 | `[{}]`(唯一之元素為沒有可列舉欄位之物件) | 一列沒有主鍵之資料：`insert`、`insertBulk`、`save` 補 `id` 後寫入(`autoGenPk` 為 `false` 者整批 reject)，`del` 該筆 `ok: 0` |
+| 陣列內有元素不是物件，如 `[{ id: 'a' }, null]`、`[5]`(數字、字串、陣列、函數、`Date`、`Map` 等皆是) | `insert`、`insertBulk`、`save` 整批 reject(`invalid data[<k>]: must be an object`)，`error` 事件恰一次，不寫入任何一筆，與 `autoGenPk` 無關；`del` 該筆 `ok: 0` |
+| 帶自訂 `Symbol.toStringTag` 之物件 | 有自有可列舉欄位者為一列，存入其自有欄位；是否為陣列只看 `Array.isArray` |
+| 帶 `toJSON` 函數之列 | 存入其輸出，該輸出須保有同一 `id`；否則 `insert`、`insertBulk` 整批 reject 而不寫入任何一筆，`save` 該筆 `ok: 0`，訊息為 `can not <入口> by data[<k>] whose toJSON does not keep the id`。`save` 更新既有之列時只取自有欄位，不使用類別原型上之 `toJSON` |
 | 無數據：`[]`、`{}`、`[null]`、`['']`、`[NaN]`、`[[]]`，及不是物件亦不是陣列者 | 不寫入亦不發事件：`insert`、`insertBulk` 回 `{ n: 0, nInserted: 0, ok: 1 }`(`insert` 之 `returnList` 為 `true` 者回 `[]`)，`save`、`del` 回 `[]`；惟 `insert`、`save` 之 `option` 不可讀者仍整批 reject |
 | `save` 同批內 `id` 相同者 | 依輸入次序套用，以最後一筆為準；較後者未給之欄保留較前者所寫之值 |
 
-`change` 事件之 `data` 為輸入之複本，值為 `undefined` 之鍵仍在其內；`res` 為回傳值之複本，監聽者改寫之不影響回傳值。
+`change` 事件於操作整批成功後發出，含 0 筆異動者(實際筆數看 `res`)；其 `data` 為輸入之複本，值為 `undefined` 之鍵仍在其內；`res` 為回傳值之複本，監聽者改寫之不影響回傳值。
+
+`change` 與 `error` 之每個監聽者皆會收到事件。監聽者拋錯，或 `async` 監聽者之 Promise 被拒絕，皆不影響操作之結果與其他監聽者，亦不會成為未處理之拒絕，只各輸出一次診斷(見下文)；操作不等待 `async` 監聽者完成。
 
 ### `save` 之更新與比對 (How `save` updates and compares)
 
@@ -204,8 +218,9 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 | `NaN`、`Infinity`、`-Infinity` | `null` |
 | `Buffer` | `{ type: 'Buffer', data: [1, 2] }`，`data` 為各位元組 |
 | `Uint8Array`、`Float64Array` 等型別陣列 | 以索引為鍵之物件，如 `{ '0': 1, '1': 2 }` |
-| `ArrayBuffer`、`SharedArrayBuffer`、`DataView`、`Blob`(含 `File`)、`Map`、`Set`、`RegExp`、`Error` | `{}`，內容不存入 |
-| `BigInt`，與元素為 `BigInt` 之型別陣列 | 不能存入，整批 reject |
+| `Map`、`Set`、`RegExp`、`Error`、`Blob`(含 `File`) | 只存入其自有可列舉屬性，沒有者為 `{}`；內容(`Map` 之項目、`Error` 之 `message` 等)不存入。系統錯誤之 `code`、`path` 即為此種屬性，會存入，並與一般欄位同樣檢核 `Date`、字串與 `BigInt` |
+| `ArrayBuffer`、`SharedArrayBuffer`、`DataView` | `{}`，內容與另掛於其上之屬性皆不存入 |
+| `BigInt`，與元素為 `BigInt` 之型別陣列 | 不能存入，`insert`、`insertBulk`、`save` 皆整批 reject，不論其後是否需要寫檔；`Map`、`Set` 之內容不存入，其內者不計 |
 
 要保存二進位內容者，先自行轉為字串(如 Base64)。
 
@@ -213,7 +228,7 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 遮罩與診斷輸出之實作為 **wsemi 之共用函數**(`getDiag`、`getDiagSecrets`、`maskDiagText`、`maskDiagCopy`、`maskDiagErr`、`getDiagBriefErr`)，本套件只宣告「秘密來源(資料庫檔案位置)、`safeKeys` 與呼叫點」，不自行實作遮罩。選項語意、摘要規則、細節拷貝之形態處置與上限、已知限制，以 wsemi 之 `getDiag` 等函數之 JSDoc 與其規則帳本為準，本節只述本套件之接線。
 
-本套件唯一會寫 console 之情形，是 `change` 或 `error` 事件之**訂閱函數自行拋錯**(拋錯不影響該次操作之結果，只輸出一則診斷；兩站皆輸出至 stdout，即 `console.log`)。服務之 console 常被日誌系統收集，而訂閱函數拋出之錯誤常夾帶它剛處理的資料(主鍵、使用者識別、欄位值)與堆疊，故預設只輸出固定標籤與不含個資之摘要：
+本套件唯一會寫 console 之情形，是 `change` 或 `error` 事件之**訂閱函數自行拋錯，或其回傳之 Promise 被拒絕**(不影響該次操作之結果與其他訂閱函數，每次各輸出一則診斷；兩站皆輸出至 stdout，即 `console.log`)。服務之 console 常被日誌系統收集，而訂閱函數拋出之錯誤常夾帶它剛處理的資料(主鍵、使用者識別、欄位值)與堆疊，故預設只輸出固定標籤與不含個資之摘要：
 
 | 項目 | 預設 | 說明 |
 |---|---|---|
@@ -252,6 +267,16 @@ let wf = WOrmLowdb({
 
 原本被接受或被靜默放行之條件，現改為 reject，不設過渡期。
 
+- 變更(批次之元素、資料庫檔案與輸入之檢核，晚於 1.0.119，不提供相容選項；現行規則見上文〈輸入之列與未給之欄〉、〈資料庫檔案〉、〈輸入之複製時點〉)：
+  1. `insert`、`insertBulk`、`save` 之陣列內有元素不是物件者，如 `[{ id: 'a' }, null]`、`[5]`、`[new Date()]`：原本依元素之種類而異，可能存入一筆不完整之列，或以其他訊息 reject；現一律整批 reject `invalid data[<k>]: must be an object`，不寫入任何一筆。改法為呼叫前先濾除，如 `rows.filter((v) => v)`。以錯誤訊息判斷此情形者須改用新訊息。
+  2. 帶自訂 `Symbol.toStringTag` 之物件：原本單獨給予者視為無數據而不寫入；現有自有欄位者為一列而寫入，`del` 則刪除該主鍵之列。不要寫入者先行濾除。
+  3. 資料庫檔之根不是物件，或該資料表之值不是陣列者：原本 `insert` 可能回報成功而資料沒有存入，`delAll` 會以空陣列取代原值；現任何操作皆整批 reject 而不改動檔案。改法為修正檔案內容，或改用另一個檔案。
+  4. 含 `BigInt` 之 `save`：原本不需要寫檔者(`autoInsert` 為 `false` 而主鍵不存在，或同批內由後一筆取代該欄)照常回傳；現一律整批 reject。改法為先轉為字串或數字。
+  5. 緩衝區已分離之 `Buffer`(例如其 `ArrayBuffer` 已以 `postMessage` 轉移)：原本存為空值；現與其他緩衝區已分離之位元組值相同，整批 reject `invalid data: must be a readable value`。改法為轉移前先取得複本，或寫入完成後才轉移。
+  6. 型別陣列與 `DataView` 上另掛之屬性，如 `Object.assign(new Uint8Array(2), { note: 'x' })`：原本隨索引鍵一併存入；現只存入其內容。改法為把該值放在列之另一欄。
+  7. 類別原型上之 `id` 存取器(getter)：現不呼叫，該列視為未帶主鍵；`del` 該筆 `ok: 0`。改法為先轉為一般物件，如 `{ id: row.id, ...row }`。
+  8. 一個訂閱函數拋錯時，同一事件之其餘訂閱函數照常收到該事件。以拋錯阻止其後之訂閱函數執行者，須改在各訂閱函數內自行判斷。
+  9. 帶 `toJSON` 函數之列，其輸出沒有同一 `id` 者(例如類別之 `toJSON` 未列出 `id`)：原本照存；現 `insert`、`insertBulk` 整批 reject，`save` 該筆 `ok: 0`，訊息為 `can not <入口> by data[<k>] whose toJSON does not keep the id`。改法為令 `toJSON` 之輸出含 `id`，或先轉為一般物件。
 - 變更(儲存位置之設定與事件，晚於 1.0.116，`w-orm-*` 系列一致，不提供相容選項；現行規則見上文〈儲存位置之設定〉)：
   1. `opt.url`、`opt.db`、`opt.cl` 給了而不是有內容之字串者(數字、`URL` 物件、空字串，例如設成空字串之環境變數)：原本忽略而用預設，資料寫進 `./db.json`而沒有任何提示；現建構時 throw `invalid opt.<名>: must be a non-empty string`。改法為給字串，或不給而用預設。先前以無效之值寫入者，資料在預設位置。
   2. `opt` 給了而不是物件者，如 `WOrmLowdb('./db.json')`：原本全部用預設；現建構時 throw `invalid opt: must be an object`。類別實例與無原型物件照收。
