@@ -34,3 +34,5 @@
 | 2026-12-29 | 自有套件 | w-orm-level(`BigInt`) | 承 2026-12-28〈w-orm-level(`BigInt`)〉: 已處置(ka1773b),與 w-orm-lowdb 共用 `src/chkBigInt.mjs`,於入口整批拒絕 | 帳本 `rulebook_evt.md` R-BIGINT-01 |
 | 2026-12-29 | 自有套件 | wsemi(`_ormPathCut`) | 錯誤訊息之路徑截短(逾 120 碼元取 `...` 加末 100 碼元,不切開代理對)只在 wsemi 內部,未匯出;w-orm-lowdb、w-orm-level 之 `pathStr` 為同規則之另一份.請匯出,供各套件改用 | 兩套件之 `pathStr` 與該函數以各 20,000 個隨機字串逐值相同 |
 | 2026-12-29 | 自有套件 | wsemi 或 w-orm 共用層(共用函數候選) | 承 2026-12-28〈共用函數候選〉: `src/chkBigInt.mjs`、`src/toJsonRow.mjs` 於 w-orm-lowdb、w-orm-level 逐字相同,抽出時一併評估 | 帳本 `rulebook_evt.md`〈共用之檔〉 |
+| 2026-12-30 | 自有套件 | wsemi 或 w-orm 共用層(共用函數候選) | 承 2026-12-28〈共用函數候選〉: `src/hasRows.mjs`、`src/copyBytes.mjs`、`src/hideAccessors.mjs`、`src/chkStoreOpt.mjs` 於四套件已逐位元組相同,可直接抽出 | 統一規格 T15;w-orm-lmdb 回饋 #54 |
+| 2026-12-30 | 自有套件 | w-orm-lowdb(`toolg/gDistRollup.mjs`) | `fs` 等 Node 模組未列入外部清單,編譯時印「treating as external」而結果正確;匯入 `getFiles` 而未使用.未改 | 試編於 `./tmp/` |

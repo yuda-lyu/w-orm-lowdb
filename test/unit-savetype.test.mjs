@@ -385,13 +385,14 @@ describe('unit-savetype', function() {
             assert.deepEqual(await c.raw(), [{ id: 'a', f: 1 }])
         })
 
-        it('content that cannot be stored, and is replaced by a later row with the same id: only the last content is written', async function() {
+        it('content that cannot be stored, and is replaced by a later row with the same id: the call rejects with the error of the earlier row', async function() {
             let c = mk()
             let ring = {}
             ring.self = ring
             let rows = [{ id: 'a', f: ring }, { id: 'a', g: 1 }, { id: 'a', f: 1 }]
-            assert.deepEqual(await c.wo.save(rows), [INS, MOD, MOD])
-            assert.deepEqual(await c.raw(), [{ id: 'a', f: 1, g: 1 }])
+            await assert.rejects(c.wo.save(rows), /circular/)
+            assert.equal(c.evs.filter((v) => v[0] === 'error').length, 1)
+            assert.deepEqual(await c.raw(), [])
         })
 
         it('a BigInt rejects the whole call, also when a later row with the same id replaces it', async function() {

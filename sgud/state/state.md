@@ -2,9 +2,12 @@
 
 本檔記 w-orm-lowdb 當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本).只記現況、不寫過程,過程寫入 `sgud/exp/experience.md`;規則細節見 `sgud/rule/rulebook.md`.
 
-- 套件版本: `package.json` 為 1.0.119(版號與發布由使用者統籌,agent 不改);依賴 `wsemi ^1.9.129`(診斷與遮罩共用實作自 1.9.31 起;`chkReadable` 之 `ownKeys` 自 1.9.79 起並讀 Symbol 鍵之描述子;判斷函數自 1.9.69 起對讀取即拋錯之值回 `false` 而不拋錯且只收原始值,本庫自 2026-11-20 起以 wsemi `chkReadable` 承接不可讀之輸入〔`assertReadable`/`assertReadableData`,固定詞彙〕,以 `===` 判定主鍵「未帶」〔`isNoPk`〕,見下 R-WRITE-ERR-01 規則 7 與 R-PKGIVEN-01).
-- 本輪(oa1681b,2026-12-27;排程第 1681 項甲輪與其修正輪,三套件一致): 決定儲存位置之設定給了而無效者建構時拋錯,`url` 之段落以點結尾者、`db`、`cl` 含冒號者同;輸入於呼叫當下複製;`save` 之 `option.autoInsert` 讀取即拋錯者整批拒絕;`change` 事件交 `res` 之複本;`cloneRows.mjs` 與 w-orm-lmdb 同一份,`Buffer` 不再與呼叫端共用記憶體.皆為破壞性變更,見 README 與帳本〈破壞性變更紀錄〉.
-- 本輪(ka1773 與續輪 ka1773b,2026-12-28～29,晚於 1.0.119;w-orm-lowdb、w-orm-level、w-orm-lmdb 一致): 事件改經 wsemi `evEmit` 派發;批次內有不是一列之元素者整批拒絕;檢核與寫入皆不執行呼叫端之程式;他領域之 `Date`、`Map`、`ArrayBuffer` 等與本領域者結果相同.本套件另有佇列與快取版次之鍵、資料庫檔案根與資料表之檢核、`BigInt` 於入口拒絕、`toJSON` 之輸出須保有同一 `id`.皆見 `rulebook_evt.md` 與 README〈Breaking changes〉.
+- 套件版本: `package.json` 為 1.0.120(版號與發布由使用者統籌,agent 不改);依賴 `wsemi ^1.9.132`(診斷與遮罩共用實作自 1.9.31 起;`chkReadable` 之 `ownKeys` 自 1.9.79 起並讀 Symbol 鍵之描述子;判斷函數自 1.9.69 起對讀取即拋錯之值回 `false` 而不拋錯且只收原始值,本庫自 2026-11-20 起以 wsemi `chkReadable` 承接不可讀之輸入〔`assertReadable`/`assertReadableData`,固定詞彙〕,以 `===` 判定主鍵「未帶」〔`isNoPk`〕,見下 R-WRITE-ERR-01 規則 7 與 R-PKGIVEN-01).
+- 更早(oa1681b,2026-12-27;排程第 1681 項甲輪與其修正輪,三套件一致): 決定儲存位置之設定給了而無效者建構時拋錯,`url` 之段落以點結尾者、`db`、`cl` 含冒號者同;輸入於呼叫當下複製;`save` 之 `option.autoInsert` 讀取即拋錯者整批拒絕;`change` 事件交 `res` 之複本;`cloneRows.mjs` 與 w-orm-lmdb 同一份,`Buffer` 不再與呼叫端共用記憶體.皆為破壞性變更,見 README 與帳本〈破壞性變更紀錄〉.
+- 本輪(or1923,2026-12-30～31,晚於 1.0.120;w-orm-lowdb、w-orm-lmdb、w-orm-level、w-orm-mongodb 一致): `src/hasRows.mjs`、`src/copyBytes.mjs`、`src/hideAccessors.mjs`、`src/chkStoreOpt.mjs` 四檔與其測試於四套件逐位元組相同(統一規格 T15);內建型別不看標籤,帶欄位者亦不是一列;不能讀取之位元組值整批拒絕;不是一列之元素不複製、不讀取;`opt` 為內建型別之物件者拒絕.本套件另改: `save` 同批同 `id` 之前筆無法序列化者以其原錯誤整批拒絕;`save` 更新時依實際存入者檢核 `BigInt`.
+  - 驗證: `npm test` 為 **5813 passing / 210 pending / 0 failing**;改前改後對拍 300 組、4,200 個操作 0 處不同;機械變異 共用檔 335 項殺 327(其餘 6 項等價、2 項為懸置),`WOrmLowdb.mjs` 26 項殺 25(餘 1 項等價).
+  - 未涵蓋: 只於 Windows 執行;w-orm-postgresql、w-orm-reladb、w-orm-mdb 尚未套用共用檔.
+- 前輪(ka1773 與續輪 ka1773b,2026-12-28～29,晚於 1.0.119;w-orm-lowdb、w-orm-level、w-orm-lmdb 一致): 事件改經 wsemi `evEmit` 派發;批次內有不是一列之元素者整批拒絕;檢核與寫入皆不執行呼叫端之程式;他領域之 `Date`、`Map`、`ArrayBuffer` 等與本領域者結果相同.本套件另有佇列與快取版次之鍵、資料庫檔案根與資料表之檢核、`BigInt` 於入口拒絕、`toJSON` 之輸出須保有同一 `id`.皆見 `rulebook_evt.md` 與 README〈Breaking changes〉.
   - 驗證: `npm test` 為 **5646 passing / 210 pending / 0 failing**;改前改後對拍 ka1773 為 500 組、ka1773b 為 400 組有效輸入,皆 0 處不同;機械變異 ka1773 抽樣 75 項殺 65,補案後轉被殺 7,等價 3;ka1773b 改動行 123 項殺 120,補案後轉被殺 2,等價 1,逐處改回 16 項全殺;三套件共用四檔 100 項殺 94,補案後轉被殺 3,等價 2,懸置 1.
   - 未涵蓋: 全套只於 Windows 執行;Linux 只跑 `unit-filekey`(52 passing / 0 failing);本輪未另派外審.
 - 前次全套驗證: 2026-12-27(oa1681b,晚於 1.0.116),`npm test` 為 **5432 passing / 210 pending / 0 failing**;`unit-storeopt`、`unit-copytime` 對改前 `src` 為 252 failing;改前改後對拍 1,200 組有效設定(6,058 次操作,含使用端回呼之次數與次序)0 處不同;逐行改壞 109 項皆抓到.只於 Windows 實測;本輪無外審.
@@ -27,14 +30,14 @@
 | 主鍵只認自有可列舉之資料屬性: 列之 `id` 為繼承(原型鏈上)或自有不可列舉者視為「未帶」(`autoGenPk` 真補新主鍵、假依既有「未帶」拒絕;`del` 視為未給 `ok:0`;`selectByPk` 收純量不適用);補值以 `defineProperty`(原型唯讀或僅 getter 時賦值會拋 `TypeError`);讀取次數同修前(取值先於查描述子) | 已套(2026-11-20,olw569,第 569 項;承 osv557 報告〈二〉) | R-PKOWN-01(補充 R-PKGIVEN-01) | `unit-pk-own`(129 案;修前 1.0.72 紅 88/綠 41) |
 | 入口階段拒絕之固定詞彙與 error 事件 `data` 為 `null`(第 557 項全族對齊輪 A1–A4): 選項容器不可讀 `invalid option: …`/建構 `invalid opt: …`(A1)、存取器拋錯 `invalid <容器>.<鍵>: …`(A2)、資料內巢狀不可讀或無法複製 `invalid data: must be a readable value`(A3)、此類拒絕之 error 事件 `data` 引數為 `null`(A4);A5(`selectByPk` 不可讀 `pk` reject)、A6(主鍵給了而非字串)修前已合,以測試釘住 | 已套(2026-11-20,oro557a2) | R-WRITE-ERR-01 規則 8、R-PKGIVEN-01 | `unit-readable-align`(A1–A6 釘住)、`unit-readable-probe`、`unit-write-pre-error`、`unit-pk-given`、`unit-diaglog-wire`(靜態計數) |
 | 已關閉之實例收到不可讀之資料容器 → error 事件 `data` 為 `null`(第 557 項全族對齊條款,08:5x 補): **不適用**——本套件之實例無 `close()` 與終態,無已關閉守門處;以偵測器釘住前提(新增 close 類入口即轉紅,須依條款補實作) | 不適用(2026-11-20,oro557a3,`src` 0 改動) | R-WRITE-ERR-01 規則 8 第 6 點 | `unit-readable-align` A7 組(11 案) |
-| 決定儲存位置之設定(`opt`、`opt.url`、`opt.db`、`opt.cl`)給了而無效者建構時拋錯,不改用預設;未給(`undefined`、`null`)者取預設;`url` 之段落以點結尾者、`db`、`cl` 含冒號者拒絕 | 已套(2026-12-27,晚於 1.0.116) | R-STOREOPT-01 | `unit-storeopt`(工具 `test/tools/storeOptCases.mjs`) |
+| 決定儲存位置之設定(`opt`、`opt.url`、`opt.db`、`opt.cl`)給了而無效者建構時拋錯,不改用預設;未給(`undefined`、`null`)者取預設;`url` 之段落以點結尾者、`db`、`cl` 含冒號者拒絕 | 已套(2026-12-27,晚於 1.0.116) | R-STOREOPT-01 | `unit-storeopt`、`unit-chkstoreopt`(工具 `test/tools/storeOptCases.mjs`) |
 | 輸入(資料、選項、條件)於呼叫當下讀取並複製,呼叫返回後改動不影響該次操作;`Error`、`URL`、帶自訂型別標籤之物件不複製 | 已套(2026-12-27,晚於 1.0.116) | R-ORMSTR-01、R-WRITE-ERR-01 規則 1 | `unit-copytime`(工具 `test/tools/copyTimeCases.mjs`) |
 | `change`、`error` 之每個監聽函數皆被呼叫;同步拋錯與 Promise 被拒者各輸出一次診斷,不影響操作 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-EVSEND-01 | `unit-eventsend`(工具 `test/tools/eventSendScenario.mjs`) |
-| `insert`、`insertBulk`、`save` 之批次內有不是一列之元素者整批拒絕;陣列只以 `Array.isArray` 判定 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-ROWSHAPE-01 | `unit-rowshape` |
-| 檢核與寫入皆不執行呼叫端之程式(遮蔽繼承之存取器);他領域之內建值與本領域者結果相同;緩衝區已分離者整批拒絕 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-OWNDATA-01 | `unit-copyrows`、`unit-wellformed`、`unit-interfere`(工具 `test/tools/randOps.mjs`) |
+| `insert`、`insertBulk`、`save` 之批次內有不是一列之元素者整批拒絕;陣列只以 `Array.isArray` 判定;內建型別(含 `Blob`、`URL` 等)帶欄位者亦不是一列,不是一列之元素原樣交回 `error` 事件 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-ROWSHAPE-01 | `unit-rowshape`、`unit-hasrows` |
+| 檢核與寫入皆不執行呼叫端之程式(遮蔽繼承之存取器);他領域之內建值與本領域者結果相同;不能讀取之位元組值(緩衝區已分離,或縮小至容不下該值)整批拒絕 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-OWNDATA-01 | `unit-copyrows`、`unit-copybytes`、`unit-hideaccessors`、`unit-wellformed`、`unit-interfere`(工具 `test/tools/randOps.mjs`) |
 | 同一檔案之不同寫法共用一個佇列;`useCache` 之快取於同行程內任何實例寫入該資料表後失效 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-FILEKEY-01 | `unit-filekey` |
 | 資料庫檔案之根不是物件、資料表之值不是陣列者整批拒絕而不寫檔 | 已套(2026-12-28,晚於 1.0.119) | `rulebook_evt.md`: R-DBFILE-01 | `unit-filekey` |
-| 含 `BigInt` 之列於入口整批拒絕,與是否需要寫檔無關 | 已套(2026-12-28,晚於 1.0.119;2026-12-29 抽為與 w-orm-level 共用之 `src/chkBigInt.mjs`) | `rulebook_evt.md`: R-BIGINT-01 | `unit-jsonrow` |
+| 含 `BigInt` 之列整批拒絕,與是否需要寫檔無關;帶 `toJSON` 之列依實際存入者判定 | 已套(2026-12-28,晚於 1.0.119;2026-12-30 更新既有列之判定改為同實際存入者;2026-12-29 抽為與 w-orm-level 共用之 `src/chkBigInt.mjs`) | `rulebook_evt.md`: R-BIGINT-01 | `unit-jsonrow` |
 | 帶 `toJSON` 之列,其輸出須保有同一 `id`,否則拒絕;檢查與存入為同一份 | 已套(2026-12-29,晚於 1.0.119) | `rulebook_evt.md`: R-ROWKEY-01 | `unit-jsonrow` |
 | `change` 事件之 `res` 為複本,監聽者改寫不影響回傳 | 已套(2026-12-27,晚於 1.0.116) | `rulebook_row.md`: R-EVENTRES-01 | `unit-event-res` |
 | 位元組值不與呼叫端共用記憶體(含打包後之 `dist`) | 已套(2026-12-27,晚於 1.0.116) | `rulebook_row.md`: R-VIEWBYTES-01 規則 3 | `unit-bufcopy` |

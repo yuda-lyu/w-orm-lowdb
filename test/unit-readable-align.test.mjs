@@ -5,7 +5,7 @@ import WOrm from '../src/WOrmLowdb.mjs'
 import { mkObserver } from './lib/mkObserver.mjs'
 
 
-//第557項全族對齊輪(A1~A6)之行為釘住, 規則見sgud/rule/rulebook.md R-WRITE-ERR-01規則8與R-PKGIVEN-01; 條款見該輪之對齊條款
+//第557項全族對齊輪(A1~A6)之行為釘住, 規則見sgud/rule/rulebook_write.md R-WRITE-ERR-01規則8與rulebook_pk.md R-PKGIVEN-01; 條款見該輪之對齊條款
 //  A1 選項容器本身不可讀(opt或option為已撤銷之Proxy、get陷阱拋錯等, 讀其成員即拋錯): 固定詞彙invalid option: must be a readable value(建構為invalid opt: …), 走原通道
 //     (非同步入口: error事件恰一次後reject; 建構: 同步throw), 讀取在既有try之內
 //  A2 存取器拋錯(容器可讀而其成員為拋錯之getter): 於讀取處轉固定詞彙invalid <名稱>: must be a readable value, 不轉出存取器拋出之文字

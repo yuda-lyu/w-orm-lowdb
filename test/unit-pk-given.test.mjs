@@ -4,7 +4,7 @@ import w from 'wsemi'
 import WOrm from '../src/WOrmLowdb.mjs'
 
 
-//主鍵(id)之「未帶」與「給了而不合格」之判定, 規則見sgud/rule/rulebook.md R-PKGIVEN-01(第557項, 全w-orm系列共同規則一)
+//主鍵(id)之「未帶」與「給了而不合格」之判定, 規則見sgud/rule/rulebook_pk.md R-PKGIVEN-01(第557項, 全w-orm系列共同規則一)
 //規格(主控裁示; wsemi 1.9.69起判斷函數只收原始值, 使procPk之isestr判定把給了之數字、String包裝物件等靜默換成新id):
 //  S1 只有undefined、null、空字串(含鍵不存在)視為未帶主鍵: autoGenPk為true自動產生, 為false整批reject(既有訊息can not <入口> by data[k] without valid id when autoGenPk is false)
 //  S2 給了而非字串(數字、布林、物件、陣列、String包裝物件、Symbol、BigInt等)一律依chkPk拒絕invalid id: not a string at [data[k].id], 不回顯值, 不得靜默替換為新id, 且不隨autoGenPk改變

@@ -1,0 +1,24 @@
+# 規則帳本:儲存位置
+
+本檔為 `rulebook.md` 之分冊(2026-12-30 起,只搬移),總說明與索引見該檔.內文之「本檔」「上節」「下表」等為拆分前之說法,所引之條號與節依索引找到所在之檔.
+
+## R-STOREOPT-01 決定儲存位置之設定給了而無效者,建構時拒絕,不改用預設(統一規格 T14)
+
+- 狀態: 已套(2026-12-27,oa1681、oa1681b,排程第 1681 項;晚於 1.0.116).
+- 成因: `opt.url`、`opt.db`、`opt.cl` 給了而不是有內容之字串(數字、`URL` 物件、設成空字串之環境變數),或 `opt` 本身不是物件時,原忽略而用預設,資料寫進 `./db.json` 而沒有任何提示.
+- 單一擁有者: `src/chkStoreOpt.mjs` 之 `chkOpt`、`getLoc`,於 w-orm 系列各套件逐位元組相同(統一規格 T15),改其一須各套件同步.建構函數不得另寫三鍵之判定或預設.
+- 規則:
+  1. **未給**: `opt` 與三鍵為 `undefined`、`null` 者取預設(`./db.json`、`worm`、`test`).
+  2. **無效**: `opt` 不是物件者拋 `invalid opt: must be an object`;三鍵不是字串或為空字串者拋 `invalid opt.<鍵>: must be a non-empty string`.不可讀者(R-WRITE-ERR-01 規則 7、8)、含孤立代理者(R-ORMSTR-01)之訊息不變.只有空白之字串照收.
+  3. **時機與訊息**: 建構時同步拋 `Error`,先於建立任何檔案;固定詞彙,不回顯輸入值.
+  4. **物件之判定**: 類別實例、無原型物件、模組命名空間、自訂標籤之物件皆收,繼承之鍵照讀;內建型別(陣列、`Map`、`Date`、包裝物件、`Blob`、`File`、`DOMException` 等)不收.以 `src/hasRows.mjs` 之 `isBuiltin` 判定,不看標籤:標籤為 `Object` 之 `Map` 不收,標籤為 `Array` 之一般物件照收;不用 wsemi 之 `isobj`(只收標籤為 `[object Object]` 者).
+  5. **一次建構內每鍵只讀一次**: 檢核之值即使用之值(`getLoc` 收已讀得之值,不自行讀 `opt`).
+  6. **不適用**: `useCache`、`autoGenPk`、`logDetail`、`funLog` 等不決定儲存位置之鍵,可讀而型別不符者仍忽略並用預設.
+  7. **以點結尾之名稱**(2026-12-27,oa1681b): `url`之任一段(以 `/` 與 `\` 分段,開頭之磁碟代號不計)以點結尾者拋 `invalid opt.<鍵>: must not end with a dot`,段落為 `.`、`..` 者照收.本套件以 Node 之 `fs` 存取,`k.json` 與 `k.json.` 實為兩個檔,但檔案總管等 Windows 程式去除結尾之點而開到前者;全平台一律拒絕,結尾有多個點者(`k..`)同,使規則只有一句.結尾為空白者不拒:實測 `k` 與 `k `、只有空白之名稱皆各為不同之位置(探針 17 種名稱對).
+  8. **以分隔字元組成儲存鍵者,各段不得含該字元**(同日): 儲存鍵為 `<db>:<cl>`,`db`、`cl` 含冒號者拋 `invalid opt.<鍵>: must not contain a colon`(`chkKeyPart`),不檢結尾之點(不是路徑).檔案內既有之鍵不改、不刪.
+- 盤點指令: ① Grep `src/WOrmLowdb.mjs` 搜 `chkOpt\(|getLoc\(`,預期 `chkOpt(` 1 處且先於各鍵之讀取,`getLoc(` 3 處(url、db、cl);② `src/chkStoreOpt.mjs`、`test/tools/storeOptCases.mjs` 之比對見統一規格 T15.1.
+- 站點全集與判準: `opt`、`opt.url`、`opt.db`、`opt.cl` 四站,皆已套.
+- 軸(測試輸入空間): 站點 4 × 值 {未給 2 種、無效 15 種(三鍵)與 35 種(`opt`)、不可讀、孤立代理、只有空白、正常}、名稱 24 種(拒 10、收 14)(`url`)、含冒號(`db`、`cl`) × 觀察 {訊息、不建立任何檔案、每鍵讀取次數}.
+- 測試: `test/unit-storeopt.test.mjs`(139 案;案例表 `test/tools/storeOptCases.mjs`,名稱見其 `locNames`,含須照收之對照);站點計數於 `unit-diaglog-wo`、`unit-diaglog-wire`.
+- 修前紅: 規則 1～6 對改前之 `src` 為 80 案;規則 7、8 對只有規則 1～6 之 `src` 為 19 案.
+- 已知限制: 只有大小寫不同之名稱(`k`、`K`)於 Windows 等不分大小寫之檔案系統為同一檔;單看一個名稱無從判定,不檢,README 載明.`db`、`cl` 為檔內之鍵,區分大小寫.
