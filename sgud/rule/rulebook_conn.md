@@ -16,6 +16,11 @@
   6. **不適用**: `useCache`、`autoGenPk`、`logDetail`、`funLog` 等不決定儲存位置之鍵,可讀而型別不符者仍忽略並用預設.
   7. **以點結尾之名稱**(2026-12-27,oa1681b): `url`之任一段(以 `/` 與 `\` 分段,開頭之磁碟代號不計)以點結尾者拋 `invalid opt.<鍵>: must not end with a dot`,段落為 `.`、`..` 者照收.本套件以 Node 之 `fs` 存取,`k.json` 與 `k.json.` 實為兩個檔,但檔案總管等 Windows 程式去除結尾之點而開到前者;全平台一律拒絕,結尾有多個點者(`k..`)同,使規則只有一句.結尾為空白者不拒:實測 `k` 與 `k `、只有空白之名稱皆各為不同之位置(探針 17 種名稱對).
   8. **以分隔字元組成儲存鍵者,各段不得含該字元**(同日): 儲存鍵為 `<db>:<cl>`,`db`、`cl` 含冒號者拋 `invalid opt.<鍵>: must not contain a colon`(`chkKeyPart`),不檢結尾之點(不是路徑).檔案內既有之鍵不改、不刪.
+  9. **於建構當時定案**(2027-01-01,so2061;跨套件規格〈輸入參數之檢測機制〉V25): 檢核之後即以 `src/toAbsPath.mjs` 把 `url` 轉為絕對路徑(`fpAbs`),讀寫檔案與診斷遮罩皆用該值,其後切換工作目錄者不影響.診斷之宣告另含使用端所給之原字串.
+     - `toAbsPath` 對已為完整路徑者原樣交回(給絕對路徑者之行為與訊息不變);其餘於 Windows 為 `path.resolve`,其他平台只接上工作目錄而不消去 `..`: 其前為目錄連結者,系統由連結之目標往上,以字面消去會使給絕對路徑者改指他處;取不到工作目錄者交回原字串而不拋錯,由其後之檔案操作回報(R-FILEKEY-01).w-orm-lowdb、w-orm-level 逐字相同.
+     - 站點全集(收路徑之對外入口): 建構函數之 `opt.url` 1 處,已套;其餘操作函數皆不收路徑.`getFileKey(url)` 於同一次建構內同步解析,不受影響.
+     - 盤點指令: Grep `src/` 搜 `toAbsPath\(`,預期 `WOrmLowdb.mjs` 1 處且先於 `new DataFile\(`;搜 `new DataFile\(` 1 處,其第一引數為 `fpAbs`.
+     - 測試: `test/unit-abspath.test.mjs`.
 - 盤點指令: ① Grep `src/WOrmLowdb.mjs` 搜 `chkOpt\(|getLoc\(`,預期 `chkOpt(` 1 處且先於各鍵之讀取,`getLoc(` 3 處(url、db、cl);② `src/chkStoreOpt.mjs`、`test/tools/storeOptCases.mjs` 之比對見統一規格 T15.1.
 - 站點全集與判準: `opt`、`opt.url`、`opt.db`、`opt.cl` 四站,皆已套.
 - 軸(測試輸入空間): 站點 4 × 值 {未給 2 種、無效 15 種(三鍵)與 35 種(`opt`)、不可讀、孤立代理、只有空白、正常}、名稱 24 種(拒 10、收 14)(`url`)、含冒號(`db`、`cl`) × 觀察 {訊息、不建立任何檔案、每鍵讀取次數}.

@@ -36,3 +36,5 @@
 | 2026-12-29 | 自有套件 | wsemi 或 w-orm 共用層(共用函數候選) | 承 2026-12-28〈共用函數候選〉: `src/chkBigInt.mjs`、`src/toJsonRow.mjs` 於 w-orm-lowdb、w-orm-level 逐字相同,抽出時一併評估 | 帳本 `rulebook_evt.md`〈共用之檔〉 |
 | 2026-12-30 | 自有套件 | wsemi 或 w-orm 共用層(共用函數候選) | 承 2026-12-28〈共用函數候選〉: `src/hasRows.mjs`、`src/copyBytes.mjs`、`src/hideAccessors.mjs`、`src/chkStoreOpt.mjs` 於四套件已逐位元組相同,可直接抽出 | 統一規格 T15;w-orm-lmdb 回饋 #54 |
 | 2026-12-30 | 自有套件 | w-orm-lowdb(`toolg/gDistRollup.mjs`) | `fs` 等 Node 模組未列入外部清單,編譯時印「treating as external」而結果正確;匯入 `getFiles` 而未使用.未改 | 試編於 `./tmp/` |
+| 2027-01-01 | 自有套件 | wsemi(共用函數候選) | #33 同 w-orm-level 回饋 #31: 匯出 wsemi 之內部函數 `_fsPathAbs`(已為完整路徑者原樣,其餘於 Windows 用 `path.resolve`,其他平台只接上工作目錄而不消去 `..`),供各套件改用 | `src/toAbsPath.mjs` 與 w-orm-level 逐字相同;測試 `unit-abspath` |
+| 2027-01-01 | 自有套件、跨套件規格 | (處置,承接 #33) | 跨套件規格〈路徑於呼叫當時定案〉已補:Windows 以外之平台可只接上工作目錄而不消去 `..`(與系統解析原路徑之結果相同).三套件與 wsemi 內部同一規則之函數登記為共用函數候選,先查既有函數之組合能否達成再決定是否匯出;在此之前各套件自留逐字相同之 `src/toAbsPath.mjs` | 主控 2027-01-01 |

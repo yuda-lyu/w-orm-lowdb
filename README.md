@@ -132,6 +132,8 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 只有空白之字串，以及 `url` 之段落為 `.`、`..` 者照收。每個設定只讀一次。
 
+`url` 為相對路徑者(含預設)以建構當時之工作目錄為準，其後以 `process.chdir` 切換工作目錄不影響該實例。
+
 - 以點結尾之 `url` 於各平台皆拒絕：檔案總管等 Windows 程式去除結尾之點，開到的是另一個檔。
 - 冒號為鍵 `<db>:<cl>` 之分隔字元：`db: 'a:b', cl: 'c'` 與 `db: 'a', cl: 'b:c'` 之鍵同為 `a:b:c`，兩個資料表會寫在一起。檔案內既有之鍵不受影響，照原樣保留。
 - 只有大小寫不同之名稱(`k`、`K`)不在檢查之列：在 Windows 等不分大小寫之檔案系統，兩者為同一個檔案；`db`、`cl` 則區分大小寫。
@@ -206,6 +208,7 @@ JavaScript 字串可含孤立代理字元(lone surrogate，即成對代理被拆
 
 - 只存入列之自有可列舉欄位，原型上之欄位(如類別原型之 getter)不存入。
 - 存入後之內容與庫內相同者不寫入而回 `nModified: 0`，含 `Date`、`NaN`、`Map`、`Buffer` 等經 JSON 存入後會改變之值者亦同。
+- 列自有 `toJSON` 函數者，以其輸出與庫內比對，相同者同樣不寫入；`toJSON` 每列只執行一次。
 - `option.autoInsert` 僅嚴格之 `false` 才不插入；未給或給了而不是布林者(`null`、`0`、`''` 等)取預設 `true`；值不可讀者整批 reject。
 
 ### 讀回之型別與所給者不同之值 (Values that read back as another type)
@@ -267,6 +270,10 @@ let wf = WOrmLowdb({
 
 原本被接受或被靜默放行之條件，現改為 reject，不設過渡期。
 
+- 變更(帶 `toJSON` 之列與工作目錄，晚於 1.0.121，不提供相容選項；現行規則見上文〈`save` 之更新與比對〉、〈儲存位置之設定〉)：
+  1. `save` 更新既有之列而該列自有 `toJSON` 函數者：原本輸出與庫內相同時仍寫入並回 `nModified: 1`，且 `toJSON` 執行 2 次；現不寫入而回 `nModified: 0`，且只執行 1 次。以 `nModified` 計數者留意。
+  2. `opt.url` 為相對路徑者(含預設)，建構後切換工作目錄：原本其後之讀寫及於切換後之工作目錄；現一律以建構當時之工作目錄為準。須以切換後之工作目錄為準者，改為切換後才建構，或給絕對路徑。
+  3. `opt.url` 為相對路徑者，讀寫檔案失敗時作業系統之錯誤(訊息與其 `path`)內之路徑：Windows 以外原本為相對路徑；現為絕對路徑。Windows 原即為絕對路徑。
 - 變更(內建型別之值與不可讀之位元組值，晚於 1.0.120，`w-orm-*` 系列一致，不提供相容選項；現行規則見上文〈輸入之列與未給之欄〉、〈輸入之複製時點〉、〈儲存位置之設定〉)：
   1. 內建型別之值，即使掛有欄位亦不是一列：`Blob`、`File`、`URL`、`Headers`、`AbortSignal` 等與其子類別之實例，以及以內建類別之原型為原型之物件，如 `Object.create(Map.prototype)`、以函數寫成而原型為 `Object.create(Error.prototype)` 之類別。原本存入其自有欄位；現陣列內有此種元素者 `insert`、`insertBulk`、`save` 整批 reject `invalid data[<k>]: must be an object`，單獨給予者視為無數據，`del` 不刪除。`arguments` 於陣列內者亦同。改法為先取出欄位，如 `insert({ ...v })`。以 `class` 繼承 `EventTarget` 或自訂類別者不受影響。
   2. 位元組值所用之 `ArrayBuffer` 已縮小(`resize`)而容不下該值者：原本存為空值；現整批 reject `invalid data: must be a readable value`。改法為縮小前先取得複本。
