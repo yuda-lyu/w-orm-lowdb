@@ -97,6 +97,32 @@ describe('unit-filekey', function() {
             }
         }
 
+        //Windows之檔名不分大小寫, 逐字元比對: Σ於字尾與字中皆對應σ; İ與i加組合符號為不同檔案
+        for (let [na, nb, isSame] of [['ΑΣ_x', 'ασ_x', true], ['ΑΣ.json', 'ασ.json', true], ['İ.json', 'i\u0307.json', false]]) {
+            (isWin ? it : it.skip)(`檔名${na}與${nb}(檔案尚未建立)為${isSame ? '同一' : '不同'}檔案: 併發寫入不遺失, ${isSame ? '且使彼此之快取失效' : '且不影響彼此之快取'}`, async function() {
+                let fd = mkDir()
+                let a = WOrm({ url: `${fd}/${na}`, db: 'worm', cl: 't', useCache: true })
+                let b = WOrm({ url: `${fd}/${nb}`, db: 'worm', cl: 't', useCache: true })
+                let pms = []
+                let wa = []
+                let wb = []
+                for (let i = 0; i < 6; i++) {
+                    pms.push(a.insert({ id: `a${i}` }), b.insert({ id: `b${i}` }))
+                    wa.push(`a${i}`)
+                    wb.push(`b${i}`)
+                }
+                await Promise.all(pms)
+                assert.deepEqual(ids(await a.select()), isSame ? [...wa, ...wb] : wa)
+                assert.deepEqual(ids(await b.select()), isSame ? [...wa, ...wb] : wb)
+                assert.equal(fs.readdirSync(fd).length, isSame ? 1 : 2)
+
+                //a之快取仍在, 於b寫入後是否失效
+                fs.writeFileSync(`${fd}/${na}`, '{"worm:t":[{"id":"now"}]}')
+                await b.insert({ id: 'k' })
+                assert.deepEqual(ids(await a.select()), isSame ? ['k', 'now'] : wa)
+            })
+        }
+
         it('Windows以外之平台: 大小寫不同者為不同檔案, 其餘寫法仍為同一檔案', async function() {
             let desc = Object.getOwnPropertyDescriptor(process, 'platform')
             for (let [platform, name, isSame] of [['linux', 'dB.JSON', false], ['darwin', 'dB.JSON', false], ['linux', './Db.json', true], ['win32', 'dB.JSON', true]]) {
@@ -120,38 +146,65 @@ describe('unit-filekey', function() {
             }
         })
 
-        it('目錄連結之後接..者與檔案連結, 以系統之解析結果判定是否為同一檔案', async function() {
+        it('目錄連結之後接..者, 以該平台實際開啟之檔案判定是否為同一個: Windows為連結所在之資料夾, 其他平台為連結目標之上層', async function() {
+            let fd = mkDir()
+            let fd2 = mkDir()
+            fs.mkdirSync(`${fd}/sub`)
+            fs.symlinkSync(path.resolve(fd, 'sub'), `${fd2}/lk`, 'junction')
+            for (let d of [fd, fd2]) {
+                fs.writeFileSync(`${d}/Db.json`, '{"worm:t":[]}')
+            }
+            let a = WOrm({ url: `${fd}/Db.json`, db: 'worm', cl: 't', useCache: true })
+            let a2 = WOrm({ url: `${fd2}/Db.json`, db: 'worm', cl: 't', useCache: true })
+            assert.deepEqual(await a.select(), [])
+            assert.deepEqual(await a2.select(), [])
+
+            //b寫入後, 只有實際開啟同一檔案者之快取失效
+            await WOrm({ url: `${fd2}/lk/../Db.json`, db: 'worm', cl: 't' }).insert({ id: 'k' })
+            assert.deepEqual(ids(await a.select()), isWin ? [] : ['k'])
+            assert.deepEqual(ids(await a2.select()), isWin ? ['k'] : [])
+        })
+
+        it('檔案連結與其目標為同一檔案, 連至他處者不是', async function() {
             let orig = fs.realpathSync.native
-            for (let [name, isSame] of [['lk/../Db.json', true], ['lk/../Db.json', false], ['ln.json', true], ['ln.json', false]]) {
+            for (let isSame of [true, false]) {
                 let fd = mkDir()
                 let fd2 = mkDir()
-                fs.mkdirSync(`${fd2}/lk`)
                 let a = WOrm({ url: `${fd}/Db.json`, db: 'worm', cl: 't', useCache: true })
+                fs.writeFileSync(`${fd}/Db.json`, '{"worm:t":[]}')
                 assert.deepEqual(await a.select(), [])
 
-                //以注入重現: fd2/lk/.. 由系統解析為fd(Windows以外之平台), fd2/ln.json為指向fd/Db.json之檔案連結
-                fs.writeFileSync(`${fd}/Db.json`, '{"worm:t":[]}')
+                //檔案連結於Windows須有權限才能建立, 故以注入重現: fd2/ln.json解析為fd/Db.json
                 let b = null
                 fs.realpathSync.native = (p, ...args) => {
-                    let s = String(p).replace(/\\/g, '/')
-                    if (isSame && s.endsWith('/lk/..')) {
-                        return orig(fd, ...args)
-                    }
-                    if (isSame && s.endsWith('/ln.json')) {
-                        return orig(`${fd}/Db.json`, ...args)
-                    }
-                    return orig(p, ...args)
+                    return isSame && String(p).endsWith('ln.json') ? orig(`${fd}/Db.json`, ...args) : orig(p, ...args)
                 }
                 try {
-                    b = WOrm({ url: `${fd2}/${name}`, db: 'worm', cl: 't' })
+                    b = WOrm({ url: `${fd2}/ln.json`, db: 'worm', cl: 't' })
                 }
                 finally {
                     fs.realpathSync.native = orig
                 }
                 await b.insert({ id: 'k' })
                 fs.writeFileSync(`${fd}/Db.json`, '{"worm:t":[{"id":"now"}]}')
-                assert.deepEqual(ids(await a.select()), isSame ? ['now'] : [], `${name} ${isSame}`)
+                assert.deepEqual(ids(await a.select()), isSame ? ['now'] : [])
             }
+        })
+
+        it('取不到真實路徑者(循環之連結)以絕對路徑為鍵: 仍可建立實例而各操作拒絕; 連結修復後, 不同寫法之實例併發寫入不遺失', async function() {
+            let fd = mkDir()
+            fs.symlinkSync(path.resolve(fd, 'b'), `${fd}/a`, 'junction')
+            fs.symlinkSync(path.resolve(fd, 'a'), `${fd}/b`, 'junction')
+            let a = WOrm({ url: `${fd}/a/Db.json`, db: 'worm', cl: 't' })
+            let b = WOrm({ url: path.resolve(fd, 'a', 'Db.json'), db: 'worm', cl: 't' })
+            a.on('error', () => {})
+            assert.match(await rej(a.select()), /ELOOP/)
+
+            fs.unlinkSync(`${fd}/a`)
+            fs.unlinkSync(`${fd}/b`)
+            fs.mkdirSync(`${fd}/a`)
+            await Promise.all([a.insert({ id: '1' }), b.insert({ id: '2' }), a.insert({ id: '3' }), b.insert({ id: '4' })])
+            assert.deepEqual(ids(await a.select()), ['1', '2', '3', '4'])
         })
 
         it('不同檔案各自序列化與快取', async function() {

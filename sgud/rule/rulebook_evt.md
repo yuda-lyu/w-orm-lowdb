@@ -75,11 +75,11 @@
 
 **規則句**
 
-1. 序列化佇列與快取之版次皆以 `getFileKey(url)` 為鍵存於行程層之 `kpFile`:上層資料夾由系統解析(`fs.realpathSync.native`,目錄連結之後接 `..` 者與實際開啟之檔案一致)後接檔名,再經 `fsRealPath` 取真實路徑;檔案尚未建立者為上層資料夾之真實路徑加檔名;Windows 統一為小寫,其他平台大小寫不同者為不同檔案.
+1. 序列化佇列與快取之版次皆以 `getFileKey(url)` 為鍵存於行程層之 `kpFile`:取 wsemi `fsRealPath` 之真實路徑(由系統解析,目錄連結之後接 `..` 者與實際開啟之檔案一致;檔案尚未建立者為上層資料夾之真實路徑加檔名;取不到者用 `path.resolve` 之結果);Windows 再經 wsemi `foldFileName` 合併大小寫(依檔案系統之對應,2027-01-02 起;`toLowerCase` 把字尾之 `Σ` 轉為 `ς`、`İ` 轉為兩個字元,使同一檔案得到兩個鍵,併發寫入互相覆蓋),其他平台大小寫不同者為不同檔案.已知限制: `ẞ` 與 `ß` 於 Windows 為兩個檔案而鍵相同,只多排隊而不影響結果.
 2. `useCache` 之快取記有讀取時之版次,與現行版次不同者無效;`insert`、`insertBulk`、`save`、`del`、`delAll` 結束時(含失敗)皆使該資料表之版次加一,不論由哪個實例寫入.他資料表之寫入不影響.
 3. 他行程之寫入不在範圍,開啟 `useCache` 者可能讀得舊內容(README 已載).
 
-**盤點指令**:`kpFile` 4 列(宣告、`has`、`set`、`get`);`dropCache\(\)` 5(五個寫入操作各一);`_cache` 之讀取只於 `getData` 內且先比對版次.
+**盤點指令**:`kpFile` 4 列(宣告、`has`、`set`、`get`);`realpathSync|toLowerCase` 註解不計為 0;`fsRealPath\(|foldFileName\(` 各 1(皆於 `getFileKey`);`dropCache\(\)` 5(五個寫入操作各一);`_cache` 之讀取只於 `getData` 內且先比對版次.
 
 **測試**:`test/unit-filekey.test.mjs`〈同一檔案之不同寫法〉〈快取〉.
 

@@ -134,15 +134,15 @@ describe('write-pre-error', function() {
         'one-element array whose [0] getter throws (isearr)': /elem-getter-boom/,
     }
 
-    //thrownValues, 呼叫端存取器拋出之值之型別(帳本規則1: 含拋出值本身無法轉為字串者, error事件仍恰一次): reject之值為拋出者本身, 事件之訊息為字串(msg)
-    //selfOrCopy, 自帶函數(如toString)之物件: 交出者為拋出者本身或去除該函數之副本, 依共用診斷函數之版本而定, 兩者皆合乎規則; 事件之訊息為msgs之一. 帶秘密者(hasSecret)只可為副本
+    //thrownValues, 呼叫端存取器拋出之值之型別(帳本規則1: 含拋出值本身無法轉為字串者, error事件仍恰一次): reject之值為拋出者本身, 事件之訊息為非空字串(msg; 取不到訊息者為固定詞彙unknown error, 帳本規則6)
+    //selfOrCopy, 自帶函數(如toString)之物件: 交出者為拋出者本身或去除該函數之副本, 依共用診斷函數之版本而定, 兩者皆合乎規則. 帶秘密者(hasSecret)只可為副本
     let thrownValues = [
         { key: 'Error', mk: () => new Error('plain-boom'), msg: 'plain-boom' },
         { key: 'string', mk: () => 'str-boom', msg: 'str-boom' },
         { key: 'number', mk: () => 42, msg: '42' },
-        { key: 'null', mk: () => null, msg: 'null' },
-        { key: 'undefined', mk: () => undefined, msg: 'undefined' },
-        { key: 'null-proto object (not convertible to string)', mk: () => Object.create(null), msg: 'unknown error' },
+        { key: 'null', mk: () => null, msg: 'unknown error' },
+        { key: 'undefined', mk: () => undefined, msg: 'unknown error' },
+        { key: 'null-proto object (not convertible to string)', mk: () => Object.create(null), msg: '{}' },
         {
             key: 'object whose message getter throws',
             mk: () => {
@@ -168,7 +168,7 @@ describe('write-pre-error', function() {
                 }
             },
             selfOrCopy: true,
-            msgs: ['unknown error', '[object Object]'],
+            msg: '{}',
         },
         {
             key: 'object with a secret whose toString throws',
@@ -182,7 +182,7 @@ describe('write-pre-error', function() {
             },
             selfOrCopy: true,
             hasSecret: true,
-            msgs: ['unknown error', '[object Object]'],
+            msg: '{"secret":"***"}',
         },
     ]
 
@@ -313,7 +313,7 @@ describe('write-pre-error', function() {
             //del不寫入所給之資料, 不在此列; 原型上之存取器不讀取(帳本R-OWNDATA-01, 見unit-copyrows)
             if (entry.fn !== 'del') {
                 for (let tv of thrownValues) {
-                    it(`thrown value (${tv.key}) from an inherited toJSON (called when the file is written): rejects with ${tv.selfOrCopy === true ? 'the thrown value or its copy' : 'the thrown value'}, one error event with string message "${tv.msg ?? tv.msgs.join('" or "')}", data is the copy, no change`, async function() {
+                    it(`thrown value (${tv.key}) from an inherited toJSON (called when the file is written): rejects with ${tv.selfOrCopy === true ? 'the thrown value or its copy' : 'the thrown value'}, one error event with string message ${JSON.stringify(tv.msg)}, data is the copy, no change`, async function() {
                         //帳本規則1: 拋出值本身無法轉為字串者(null原型物件、message存取器拋錯、toString拋錯)亦須恰發出一次error事件(外審agy-opus F-01), reject之值為拋出者本身(自帶函數者可為副本, 見thrownValues)
                         let snapBefore = await snap(wo)
                         msgGetterHits = 0
@@ -331,7 +331,7 @@ describe('write-pre-error', function() {
                             assert.strict.ok(tv.hasSecret !== true || !isSelf, `${entry.fn} should not reject with the thrown value that has a secret`)
                             assert.strict.ok(isSelf || (out.err !== null && typeof out.err === 'object'), `${entry.fn} should reject with the thrown value or its copy`)
                             assert.strict.equal(Object.getPrototypeOf(out.err), Object.prototype, `${entry.fn} copy keeps the built-in prototype`)
-                            assert.strict.ok(tv.msgs.includes(ev.err), `${entry.fn} error event message, got "${ev.err}"`)
+                            assert.strict.equal(ev.err, tv.msg, `${entry.fn} error event message`)
                         }
                         else if (tv.failClosed === undefined) {
                             assert.strict.ok(Object.is(out.err, thrown), `${entry.fn} should reject with the thrown value itself`)

@@ -1,4 +1,3 @@
-import fs from 'fs'
 import path from 'path'
 import { isDeepStrictEqual } from 'util'
 import { Low } from 'lowdb'
@@ -12,6 +11,7 @@ import size from 'lodash-es/size.js'
 import cloneDeep from 'lodash-es/cloneDeep.js'
 import evem from 'wsemi/src/evem.mjs'
 import evEmit from 'wsemi/src/evEmit.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import genIDSeq from 'wsemi/src/genIDSeq.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
@@ -26,6 +26,10 @@ import chkOrmData from 'wsemi/src/chkOrmData.mjs'
 import chkReadable from 'wsemi/src/chkReadable.mjs'
 import getDiag from 'wsemi/src/getDiag.mjs'
 import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import isDate from 'wsemi/src/isDate.mjs'
+import maskDiagCtrl from 'wsemi/src/maskDiagCtrl.mjs'
+import strTruncate from 'wsemi/src/strTruncate.mjs'
 import copyRows, { chkRows } from './copyRows.mjs'
 import hasRows, { isRow } from './hasRows.mjs'
 import dropUndefined from './dropUndefined.mjs'
@@ -41,16 +45,11 @@ let kpFile = new Map()
 
 
 //getFileKey, 資料庫檔案之鍵: 同一檔案之不同寫法(相對路徑、.與..、經目錄連結)得同一鍵; 檔案尚未建立者為上層資料夾之真實路徑加檔名;
-//Windows之檔名不分大小寫, 故統一為小寫; 其他平台大小寫不同者為不同檔案;
-//上層資料夾先由系統解析, 使目錄連結之後接..者與實際開啟之檔案一致(path.resolve以字面消去.., 於Windows以外之平台會指到他處); 上層資料夾不存在者依path.resolve
+//目錄連結之後接..者與該平台實際開啟之檔案一致(fsRealPath: Windows以字面消去.., 其他平台由連結之目標往上); 取不到者(權限、循環之連結)依path.resolve;
+//Windows之檔名不分大小寫, 故取不分大小寫之比對鍵(不用整串之toLowerCase: 'Σ'於字尾與字中轉為不同之字元, 同一檔案會得到不同之鍵); 其他平台大小寫不同者為不同檔案
 let getFileKey = (f) => {
-    let p = path.resolve(f)
-    try {
-        p = path.join(fs.realpathSync.native(path.dirname(f)), path.basename(f))
-    }
-    catch (err) {}
-    p = fsRealPath(p) ?? p
-    return process.platform === 'win32' ? p.toLowerCase() : p
+    let p = fsRealPath(f) ?? path.resolve(f)
+    return process.platform === 'win32' ? foldFileName(p) : p
 }
 
 
@@ -459,42 +458,25 @@ function WOrmLowdb(opt = {}) {
         return `${t}...`
     }
 
-    //pathStr, 路徑字串化: 全路徑>120字元取...加末100字元, 規則同cvOrmFind之訊息; 切點為成對代理之低位者往後移一碼元, 使訊息維持良構
+    //pathStr, 路徑字串化: 全路徑>120字元取...加末100字元(不切開代理對), 規則同cvOrmFind之訊息
     let pathStr = (s) => {
-        if (s.length <= 120) {
-            return s
-        }
-        let from = s.length - 100
-        let c = s.charCodeAt(from)
-        if (c >= 0xDC00 && c <= 0xDFFF) {
-            from++
-        }
-        return `...${s.slice(from)}`
+        return s.length > 120 ? strTruncate(s, 100, { from: 'end' }) : s
     }
 
     //reIdent, 數據之鍵為一般識別字者於路徑以.鍵表示, 其餘以括號法表示
     let reIdent = /^[\p{L}_$][\p{L}\p{M}\p{N}_$]*$/u
 
     //pathSeg, 數據之鍵於路徑之表示: 數據之鍵不受條件白名單之欄名文法約束(可含空白,點,括號,引號,換行,孤立代理碼元),
-    //故非一般識別字者以JSON字串括號法表示, 過長者依pathKey截短
+    //故非一般識別字者以JSON字串括號法表示, 過長者依pathKey截短; JSON字串不跳脫之控制、格式與行分隔字元(U+0085、U+200B、U+202E、U+2028等)換為?, 使訊息不致換行、重排或隱藏內容
     let pathSeg = (k) => {
         let t = pathKey(k)
-        return reIdent.test(k) ? `.${t}` : `[${JSON.stringify(t)}]`
+        return reIdent.test(k) ? `.${t}` : `[${maskDiagCtrl(JSON.stringify(t))}]`
     }
 
     //isDateNode, 是否為JSON序列化時會經toJSON轉為日期字串之Date: 須有可呼叫之toJSON(此判斷同時避免對每個物件節點都以拋錯探測內部槽),
-    //且以Date.prototype.getTime證明內部槽為Date(不受Symbol.toStringTag、instanceof、被覆寫之getTime影響, 跨realm之Date亦可)
+    //且為Date物件(含無效日期與跨realm者; wsemi之isDate以內部槽判定, 不受Symbol.toStringTag、instanceof、被覆寫之getTime影響)
     let isDateNode = (v) => {
-        if (typeof v.toJSON !== 'function') {
-            return false
-        }
-        try {
-            Date.prototype.getTime.call(v)
-            return true
-        }
-        catch (err) {
-            return false
-        }
+        return typeof v.toJSON === 'function' && isDate(v, { onlyCheckDateObject: true })
     }
 
     //chkDataDate, 寫入前之Date範圍檢核(帳本R-DATE-01), 供insert、insertBulk與save於cloneDeep之後(即檢核實際寫入之複本)、readData之前呼叫:
@@ -561,33 +543,11 @@ function WOrmLowdb(opt = {}) {
         return v
     }
 
-    //hasProtoName, 檢核後複本之欄名是否同於Object.prototype之成員(constructor、toString、valueOf、hasOwnProperty等):
-    //此類欄名屬白名單內之合法欄名, 但mingo以屬性存取取值, 數據無此自有欄位時會取到繼承之成員(函數)而非缺欄,
-    //使{constructor:null}無命中、{constructor:{$ne:null}}命中全部(delAll因而刪光); 欄名只會出現於複本之鍵(含$and/$or內之子條件)
-    let hasProtoName = (fc) => {
-        for (let k of Object.keys(fc)) {
-            if (k === '$and' || k === '$or') {
-                for (let sub of fc[k]) {
-                    if (hasProtoName(sub)) {
-                        return true
-                    }
-                }
-            }
-            else if (k in Object.prototype) {
-                return true
-            }
-        }
-        return false
-    }
-
     //mkMatch, 依檢核後複本建立逐筆命中判定, select與delAll共用同一判定(系列最低要求①: select命中之數據即delAll刪除之數據);
-    //欄名同於Object.prototype成員者, 改以null原型之淺複本(只含自有可列舉欄位)判定, 令其與一般不存在之欄位同為缺欄語意, 命中者仍回傳原數據
+    //欄名同於Object.prototype成員者(constructor、toString等)與一般不存在之欄位同為缺欄語意, 由mingo自7.2.8起判定, 故其下限版本不可調低
     let mkMatch = (fc) => {
         let q = new Query(fc)
-        if (!hasProtoName(fc)) {
-            return (v) => q.test(v)
-        }
-        return (v) => q.test(v !== null && typeof v === 'object' ? Object.assign(Object.create(null), v) : v)
+        return (v) => q.test(v)
     }
 
     //procFind, 條件之入口檢核(帳本R-FIND-01), 供select與delAll於serialize佇列之外、讀取之前呼叫:
@@ -617,39 +577,32 @@ function WOrmLowdb(opt = {}) {
     }
 
     //emitError, 操作發生錯誤時發出, 錯誤訊息一律轉為字串; 派發方式同emitChange
-    //拋出之值本身可能無法轉為字串(如呼叫端之存取器拋出null原型物件, 或其message存取器拋錯), 此時以固定訊息取代, 令error事件仍恰發出一次(帳本R-WRITE-ERR-01), reject之值不變;
     //「呼叫端給的值不可讀」之拒絕(isReadErr: option與data之讀取、判定與複製, 及selectByPk之pk)屬入口階段之拒絕, data引數一律為null, 不把不可讀之值交給訂閱函數(帳本R-WRITE-ERR-01規則8)
     let emitError = (mode, data, err) => {
-        let msg = 'unknown error'
-        try {
-            msg = getErrMsg(err)
-        }
-        catch (errMsg) {
-            //無法轉為字串者沿用固定訊息
-        }
-        evEmit(ee, 'error', [mode, isReadErr(err) ? null : data, msg], {
+        evEmit(ee, 'error', [mode, isReadErr(err) ? null : data, getErrMsg(err)], {
             funError: (errEmit) => {
                 diag('error handler threw', { mode, ...diag.brief(errEmit) }, () => errEmit)
             },
         })
     }
 
-    //getErrMsg, 取錯誤訊息字串, 供逐筆結果之err欄位與error事件使用
-    let getErrMsg = (err) => {
-        let m = get(err, 'message')
-        if (isestr(m)) {
-            return m
-        }
+    //msgUnknown, 拋出之值取不到任何訊息(空訊息、null、undefined、無訊息之物件、不可讀者)時之固定詞彙, 與w-orm系列其餘套件相同(帳本R-WRITE-ERR-01規則6);
+    //為本套件自身之詞彙, 不經遮罩(固定字串經遮罩挖空可反推秘密, 帳本R-DIAG-01規則4)
+    let msgUnknown = 'unknown error'
 
-        //m為呼叫端拋出之值之message(可為不可讀者, 如已撤銷之Proxy): 判斷函數回false時以assertReadable區分, 不可讀者拋出固定詞彙之錯誤invalid err.message: must be a readable value(帳本R-WRITE-ERR-01規則7);
-        //emitError包try而以固定訊息取代(同修前), 逐筆結果之procMsg不包try, 其拋出者經pmSeries使整批reject(同修前)
-        assertReadable(m, 'err.message')
-        return String(err)
+    //getErrMsg, 取錯誤訊息字串, 供error事件使用, 恆為非空字串; 任何拋出之值皆不使其拋錯(wsemi之getErrorMessage), 故error事件恰發出一次.
+    //其值為已遮罩之錯誤值之訊息或本套件自身之固定詞彙, 此處不再遮罩
+    let getErrMsg = (err) => {
+        let msg = getErrorMessage(err)
+        return msg !== '' ? msg : msgUnknown
     }
 
-    //procMsg, 逐筆結果之err欄位(字串, 於建立時遮罩): 外來值之錯誤訊息經diag.mask移除憑證, 套件自身以固定詞彙組成之錯誤(mkErr建立者)原樣(帳本R-DIAG-01規則4)
+    //procMsg, 逐筆結果之err欄位(字串, 於建立時遮罩): 外來值之錯誤訊息經diag.mask移除憑證, 套件自身以固定詞彙組成之錯誤(mkErr建立者)原樣(帳本R-DIAG-01規則4); 先判定有無訊息再遮罩
     let procMsg = (err) => {
-        let msg = getErrMsg(err)
+        let msg = getErrorMessage(err)
+        if (msg === '') {
+            return msgUnknown
+        }
         return isOwnErr(err) ? msg : diag.mask(msg)
     }
 
